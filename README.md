@@ -22,7 +22,12 @@ Alex Wirtzer's standalone adaptation of [the original ExcaliFlow](https://github
 
 Five paired Chrome runs drew, patched, pulsed, reopened and saved six-node and eighteen-node diagrams on both versions. With OpenAI's `o200k_base` tokenizer, one catalog, four text results and one canvas update used **33–35% fewer tokens**. For hosts that also expose structured results, those results alone used **89–93% fewer tokens**. These are offline payload counts. The host determines provider usage.
 
-[See the code comparison](https://github.com/Wirtzer/excaliflow-compact/compare/upstream-baseline...main) · [Read and reproduce the A/B benchmark](mcp-app/CONTEXT-BENCHMARK.md)
+| Workflow | Original | Compact | Fewer tokens |
+| --- | ---: | ---: | ---: |
+| Six-node retrieval pipeline | 4,794 | 3,129 | 34.7% |
+| Eighteen-node order processing | 5,876 | 3,923 | 33.2% |
+
+[See the code comparison](https://github.com/Wirtzer/excaliflow-compact/compare/upstream-baseline...main) · [Read and reproduce the A/B benchmark](mcp-app/CONTEXT-BENCHMARK.md) · [GitHub fork of the upstream repository](https://github.com/Wirtzer/awesome-llm-apps#excaliflow-ab-results-in-this-fork)
 
 ## Quick Start
 
