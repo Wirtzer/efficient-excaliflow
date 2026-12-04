@@ -1,3 +1,4 @@
+// Modified for ExcaliFlow Compact. Verification for compact results and scene fallback.
 import assert from 'assert';
 import fs from 'fs';
 import os from 'os';
@@ -6,9 +7,92 @@ import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { EXTENSION_ID, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'excaliflow-mcp-test-'));
+
+async function verifyCompactAppResults() {
+  const client = new Client({ name: 'excaliflow-app-verifier', version: '1.0.0' }, {
+    capabilities: { extensions: { [EXTENSION_ID]: { mimeTypes: [RESOURCE_MIME_TYPE] } } }
+  });
+  const transport = new StdioClientTransport({
+    command: 'node',
+    args: [path.join(__dirname, 'server.mjs'), `--data_dir=${tmpDataDir}`],
+    stderr: 'pipe'
+  });
+  await client.connect(transport);
+  try {
+    const call = (name, args) => client.callTool({ name, arguments: args });
+    const draw = await call('draw_diagram', {
+      diagramId: 'compact-flow',
+      title: 'Compact Flow',
+      nodes: [{ id: 'a', text: 'Client' }, { id: 'b', text: 'Gateway' }, { id: 'c', text: 'Store' }],
+      edges: [{ id: 'ab', from: 'a', to: 'b' }, { id: 'bc', from: 'b', to: 'c' }],
+      zones: [{ id: 'z', label: 'Layer', nodeIds: ['b', 'c'] }],
+      pulseNodeIds: ['a']
+    });
+    assert(!draw.isError);
+    const { structuredContent: details, _meta: meta } = draw;
+    assert(!Object.hasOwn(details, 'diagram'), 'MCP Apps negotiation must keep scenes out of structuredContent');
+    assert.strictEqual(details.diagramId, 'compact-flow');
+    assert.strictEqual(details.revision, 1);
+    assert.strictEqual(details.animateDrawIn, true);
+    assert.deepStrictEqual(details.pulseNodeIds, ['a']);
+    const [summary] = draw.content;
+    for (const expected of [
+      '"Compact Flow" (id: compact-flow, rev: 1)',
+      'a "Client"', 'b "Gateway"', 'c "Store"', 'ab a->b', 'bc b->c', 'z "Layer" [b, c]'
+    ]) {
+      assert(summary.text.includes(expected), `Model summary missing ${expected}`);
+    }
+    assert.strictEqual(details.loadFromServer, true, 'Metadata-stripping hosts must have a fallback');
+    const scene = meta?.['excaliflow/diagram'];
+    assert.strictEqual(scene?.elements.length, 6, 'Full scene must remain in app metadata');
+    const loaded = await call('app_load_diagram', { diagramId: details.diagramId });
+    assert.deepStrictEqual(loaded.structuredContent.diagram, scene, 'Fallback must resolve the same scene');
+    const unchanged = await call('app_load_diagram', { diagramId: details.diagramId, sinceRevision: details.revision });
+    assert.strictEqual(unchanged.structuredContent.unchanged, true);
+    const reopened = await call('open_excaliflow', { diagramId: details.diagramId });
+    assert(!reopened.isError && !Object.hasOwn(reopened.structuredContent, 'diagram'));
+    assert.strictEqual(reopened.structuredContent.animateDrawIn, false);
+    assert.deepStrictEqual(reopened._meta?.['excaliflow/diagram'], scene);
+
+    const patch = await call('patch_diagram', {
+      diagramId: details.diagramId,
+      addNodes: [{ id: 'd', text: 'Worker' }],
+      addEdges: [{ id: 'cd', from: 'c', to: 'd' }],
+      pulseNodeIds: ['d']
+    });
+    assert(!patch.isError && !Object.hasOwn(patch.structuredContent, 'diagram'));
+    assert.strictEqual(patch.structuredContent.revision, 2);
+    assert.deepStrictEqual(patch.structuredContent.animateElementIds, ['d', 'cd']);
+    assert.deepStrictEqual(patch.structuredContent.pulseNodeIds, ['d']);
+    assert.strictEqual(patch._meta?.['excaliflow/diagram']?.elements.length, 8);
+    const pulse = await call('pulse_flow', { diagramId: details.diagramId, nodeIds: ['b'] });
+    assert(!pulse.isError && !Object.hasOwn(pulse.structuredContent, 'diagram'));
+    assert.strictEqual(pulse.structuredContent.revision, 2);
+    assert.deepStrictEqual(pulse.structuredContent.pulseNodeIds, ['b']);
+    assert.deepStrictEqual(pulse._meta?.['excaliflow/diagram'], patch._meta['excaliflow/diagram']);
+
+    const points = Array.from({ length: 52_000 }, (_, i) => [10_000 + i, 20_000 + i]);
+    const saved = await call('app_save_diagram', {
+      diagramId: 'compact-large',
+      title: 'Large Freehand Scene',
+      diagram: { elements: [{ id: 'stroke', type: 'freedraw', points }] }
+    });
+    assert(!saved.isError);
+    const large = await call('open_excaliflow', { diagramId: 'compact-large' });
+    assert(!large.isError && !Object.hasOwn(large.structuredContent, 'diagram'));
+    assert.strictEqual(large._meta?.['excaliflow/diagram'], undefined);
+    assert.strictEqual(large.structuredContent.loadFromServer, true);
+    const full = await call('app_load_diagram', { diagramId: large.structuredContent.diagramId });
+    assert.deepStrictEqual(full.structuredContent.diagram.elements[0].points, points);
+    console.log('[PASS] 12. Negotiated compact results, app scene metadata, revisions, animation, pulses & full-scene fallback verified');
+  } finally {
+    await client.close();
+  }
+}
 
 async function run() {
   console.log('--- ExcaliFlow MCP App End-to-End Verification ---');
@@ -532,6 +616,7 @@ async function run() {
   console.log('[PASS] 11. Single-window draw/patch+pulse & messy cross-LLM prompt resilience (aliases, passthrough, fuzzy node matching, relayout, surface patch, blank canvas) verified');
 
   await client.close();
+  await verifyCompactAppResults();
   fs.rmSync(tmpDataDir, { recursive: true, force: true });
   console.log('\nALL EXCALIFLOW MCP APP CHECKS PASSED SUCCESSFULLY!');
 }

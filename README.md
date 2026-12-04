@@ -1,4 +1,4 @@
-# ✏️ ExcaliFlow — Hand-Drawn Animated Diagrams & MCP App
+# ExcaliFlow Compact
 
 **Hand-drawn system diagrams with live animated data flows** — available in two ways from the same single-file engine:
 
@@ -9,6 +9,21 @@ Sketch AI agents, RAG pipelines, and microservices with Excalidraw-style hand-dr
 
 ---
 
+## What changed from upstream
+
+Alex Wirtzer's standalone adaptation of [the original ExcaliFlow](https://github.com/Shubhamsaboo/awesome-llm-apps/tree/b3b6915e897d44f2721144ba325d317938eb8cc0/advanced_llm_apps/excaliflow) uses less model context for the same canvas. The source snapshot is tagged `upstream-baseline`.
+
+| Area | Original ExcaliFlow | ExcaliFlow Compact |
+| --- | --- | --- |
+| Tool definitions | Detailed descriptions and repeated design guidance | Shorter schemas with the same four tools and accepted arguments |
+| Tool results | Scene data usually travels in `structuredContent` | Negotiated MCP Apps hosts receive the full scene in view metadata and a compact model summary. The canvas can fetch the scene through its existing app-only tool if the host strips metadata. |
+| Live edit context | Edge entries repeat their endpoint labels | Compact entries retain IDs, topology, zones, selected items and position and style hints |
+| Canvas | Hand-drawn browser editor and exports | Same `index.html`, byte for byte |
+
+Five paired Chrome runs drew, patched, pulsed, reopened and saved six-node and eighteen-node diagrams on both versions. With OpenAI's `o200k_base` tokenizer, one catalog, four text results and one canvas update used **33–35% fewer tokens**. For hosts that also expose structured results, those results alone used **89–93% fewer tokens**. These are offline payload counts. The host determines provider usage.
+
+[See the code comparison](https://github.com/Wirtzer/excaliflow-compact/compare/upstream-baseline...main) · [Read and reproduce the A/B benchmark](mcp-app/CONTEXT-BENCHMARK.md)
+
 ## Quick Start
 
 Requires **Node.js 18+**.
@@ -18,9 +33,9 @@ Requires **Node.js 18+**.
 Works with any client that supports the [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) (`ui://`) spec — including **Claude**, **ChatGPT**, **Antigravity**, **VS Code**, and others.
 
 ```sh
-git clone --depth 1 https://github.com/Shubhamsaboo/awesome-llm-apps.git
-cd awesome-llm-apps/advanced_llm_apps/excaliflow/mcp-app
-npm install
+git clone https://github.com/Wirtzer/excaliflow-compact.git
+cd excaliflow-compact/mcp-app
+npm ci
 npm run print-config
 ```
 
@@ -32,7 +47,7 @@ npm run print-config
   "mcpServers": {
     "excaliflow": {
       "command": "/path/to/node",
-      "args": ["/path/to/awesome-llm-apps/advanced_llm_apps/excaliflow/mcp-app/server.mjs"]
+      "args": ["/path/to/excaliflow-compact/mcp-app/server.mjs"]
     }
   }
 }
@@ -54,8 +69,8 @@ Merge the `"excaliflow"` entry into your client's existing `"mcpServers"` config
 No `npm install` required:
 
 ```sh
-git clone --depth 1 https://github.com/Shubhamsaboo/awesome-llm-apps.git
-cd awesome-llm-apps/advanced_llm_apps/excaliflow
+git clone https://github.com/Wirtzer/excaliflow-compact.git
+cd excaliflow-compact
 npm start
 ```
 
@@ -179,4 +194,4 @@ cd mcp-app
 npm run build && npm run verify
 ```
 
-Licensed under the repository's [Apache-2.0 license](../../LICENSE).
+Code is licensed under [Apache-2.0](LICENSE). The bundled Excalifont is distributed under the [SIL Open Font License 1.1](mcp-app/assets/Excalifont-OFL.txt). Original ExcaliFlow code and assets are credited to the [upstream project](https://github.com/Shubhamsaboo/awesome-llm-apps/tree/b3b6915e897d44f2721144ba325d317938eb8cc0/advanced_llm_apps/excaliflow).

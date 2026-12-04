@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Modified for ExcaliFlow Compact. Shorter tool descriptions and compact model results.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -8,7 +9,7 @@ import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps';
+import { getUiCapability, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STANDALONE_HTML_PATH = path.resolve(__dirname, '..', 'index.html');
@@ -1089,22 +1090,27 @@ function getDefaultStarterRecord() {
   });
 }
 
-function summarizeRecord(rec, warnings = []) {
+function describeRecord(rec) {
+  return `${JSON.stringify(rec.title)} (id: ${rec.diagramId}, rev: ${rec.revision || 1})`;
+}
+
+function summarizeRecord(rec, warnings, action) {
   const els = rec.diagram?.elements || [];
   const nodes = els.filter(e => e.type !== 'arrow' && e.type !== 'zone');
   const arrows = els.filter(e => e.type === 'arrow');
   const zones = els.filter(e => e.type === 'zone');
   const lines = [
-    `ExcaliFlow diagram "${rec.title}" (id: ${rec.diagramId}, rev: ${rec.revision || 1}) — ${nodes.length} nodes, ${arrows.length} connectors${zones.length ? `, ${zones.length} zones` : ''}.`
+    `${action} ${describeRecord(rec)}`,
+    `Nodes: ${nodes.map(n => `${n.id} ${JSON.stringify(n.text || '')}`).join(', ') || 'none'}`
   ];
-  if (nodes.length > 0) {
-    lines.push(`Nodes: ${nodes.map(n => `${n.id} ("${String(n.text || '').replace(/\n/g, ' / ')}")`).join(', ')}`);
-  }
   if (arrows.length > 0) {
-    lines.push(`Edges: ${arrows.map(a => `${a.id} (${a.startBinding?.elementId || '?'}->${a.endBinding?.elementId || '?'})`).join(', ')}`);
+    lines.push(`Edges: ${arrows.map(a => `${a.id} ${a.startBinding?.elementId || '?'}->${a.endBinding?.elementId || '?'}`).join(', ')}`);
   }
   if (zones.length > 0) {
-    lines.push(`Zones: ${zones.map(z => `${z.id} ("${z.text}")`).join(', ')}`);
+    lines.push(`Zones: ${zones.map(z => {
+      const members = Array.isArray(z.memberIds) ? ` [${z.memberIds.join(', ')}]` : '';
+      return `${z.id} ${JSON.stringify(z.text || '')}${members}`;
+    }).join(', ')}`);
   }
   if (warnings.length > 0) {
     lines.push(`Notes: ${warnings.join(' ')}`);
@@ -1112,8 +1118,8 @@ function summarizeRecord(rec, warnings = []) {
   return lines.join('\n');
 }
 
-function buildStructuredDiagramPayload(rec, extra = {}) {
-  const base = {
+function buildDiagramResult(rec, text, extra) {
+  const structuredContent = {
     diagramId: rec.diagramId,
     title: rec.title,
     revision: rec.revision || 1,
@@ -1121,12 +1127,20 @@ function buildStructuredDiagramPayload(rec, extra = {}) {
     openUrl: getOpenUrl(rec.diagramId),
     ...extra
   };
-  const withDiag = { ...base, diagram: rec.diagram };
-  // Stay safely under Antigravity's 1 MiB CallToolResult trajectory cap
+  const content = [{ type: 'text', text }];
+  const withDiag = { ...structuredContent, diagram: rec.diagram };
   if (Buffer.byteLength(JSON.stringify(withDiag), 'utf8') > MAX_INLINE_RESULT_BYTES) {
-    return { ...base, loadFromServer: true };
+    return { content, structuredContent: { ...structuredContent, loadFromServer: true } };
   }
-  return withDiag;
+  const mimeTypes = getUiCapability(server.server.getClientCapabilities())?.mimeTypes;
+  if (Array.isArray(mimeTypes) && mimeTypes.includes(RESOURCE_MIME_TYPE)) {
+    return {
+      content,
+      structuredContent: { ...structuredContent, loadFromServer: true },
+      _meta: { 'excaliflow/diagram': rec.diagram }
+    };
+  }
+  return { content, structuredContent: withDiag };
 }
 
 // Localhost-only (127.0.0.1) HTTP Bridge so "Open in ExcaliFlow" launches standalone ExcaliFlow with live sync
@@ -1292,38 +1306,38 @@ function readAppHtml() {
 }
 
 const NodeInputSchema = z.object({
-  id: z.string().min(1).describe('Unique short identifier used by edges and zones'),
-  text: z.string().optional().describe('Two-tier label: "Main Title\\nShort Subtitle" (2 lines max, concise)'),
+  id: z.string().min(1).describe('Unique node ID'),
+  text: z.string().optional().describe('Short "Title\\nSubtitle" label'),
   label: z.string().optional().describe('Alias for text'),
   title: z.string().optional().describe('Alias for text'),
-  subtitle: z.string().optional().describe('Optional second line appended below title'),
-  type: z.string().optional().describe('Shape: rectangle (services), ellipse (entry/stores/databases), diamond (routers/decisions), sticky (callouts), text. Common aliases (box, circle, database, note) are auto-normalized.'),
-  color: z.string().optional().describe('Semantic color (#0070f3 blue client/API, #7928ca purple orchestrator/LLM, #10b981 emerald compute, #06b6d4 cyan cache/data, #f59e0b amber queue/eval, #ef4444 rose alert, #171717 carbon). Named colors & arbitrary hexes auto-map to nearest palette color.'),
-  fillStyle: z.string().optional().describe('Fill style: solid (default soft pastel), hachure (sparingly on 1-2 hero nodes), cross-hatch, or none'),
-  x: z.number().optional().describe('Optional explicit X coordinate'),
-  y: z.number().optional().describe('Optional explicit Y coordinate'),
-  width: z.number().optional().describe('Optional explicit positive width'),
-  height: z.number().optional().describe('Optional explicit positive height')
+  subtitle: z.string().optional().describe('Second label line'),
+  type: z.string().optional().describe('Shape: rectangle, ellipse, diamond, sticky, text'),
+  color: z.string().optional().describe('Color name or hex'),
+  fillStyle: z.string().optional().describe('solid (default), hachure, cross-hatch, none'),
+  x: z.number().optional().describe('X coordinate'),
+  y: z.number().optional().describe('Y coordinate'),
+  width: z.number().optional().describe('Positive width'),
+  height: z.number().optional().describe('Positive height')
 }).passthrough();
 
 const EdgeInputSchema = z.object({
-  id: z.string().optional().describe('Optional unique edge ID'),
-  from: z.string().optional().describe('Source node id (or source alias)'),
-  to: z.string().optional().describe('Target node id (or target alias; edges do not render text labels)'),
+  id: z.string().optional().describe('Unique edge ID'),
+  from: z.string().optional().describe('Source node ID or title'),
+  to: z.string().optional().describe('Target node ID or title'),
   source: z.string().optional().describe('Alias for from'),
   target: z.string().optional().describe('Alias for to'),
-  curveType: z.string().optional().describe('Connector geometry: curved (default smooth S-curve), elbow (orthogonal), or straight'),
-  strokeStyle: z.string().optional().describe('Line style: solid (default), dashed (async/optional), or dotted'),
-  color: z.string().optional().describe('Optional connector color (defaults to source node color)')
+  curveType: z.string().optional().describe('curved (default), elbow, straight'),
+  strokeStyle: z.string().optional().describe('solid (default), dashed, dotted'),
+  color: z.string().optional().describe('Defaults to source color')
 }).passthrough();
 
 const ZoneInputSchema = z.object({
-  id: z.string().optional().describe('Optional unique zone ID'),
-  label: z.string().optional().describe('Short architectural layer/group title (e.g. "Client Layer", "Worker Pool", "Storage")'),
+  id: z.string().optional().describe('Unique zone ID'),
+  label: z.string().optional().describe('Layer name'),
   title: z.string().optional().describe('Alias for label'),
   text: z.string().optional().describe('Alias for label'),
-  nodeIds: z.array(z.string()).optional().describe('IDs of adjacent nodes in the same stage/layer enclosed inside this zone backdrop (never combine start and end nodes from opposite ends of a flow)'),
-  color: z.string().optional().describe('Optional zone accent color')
+  nodeIds: z.array(z.string()).optional().describe('Adjacent node IDs in this layer'),
+  color: z.string().optional().describe('Zone accent color')
 }).passthrough();
 
 const RESOURCE_UI_META = {
@@ -1380,25 +1394,25 @@ const APP_ONLY_META = {
 };
 
 const DIAGRAM_DESIGN_GUIDE =
-  'IMPORTANT — call AT MOST ONE ExcaliFlow UI tool per turn (each call opens its own diagram card). If the user asks to draw/patch AND pulse in the same prompt, pass `pulseNodeIds` directly here instead of chaining a second `pulse_flow` call. Design tips: use 4-9 nodes with concise 2-line "Title\\nSubtitle" labels, pick semantic shapes (ellipse for entry/stores, diamond for routers/decisions, rectangle for services), group adjacent layer nodes with `zones`, keep default soft pastel `solid` fills (optionally `hachure` on 1 hero node), and omit `surface` so the canvas adapts automatically to the user\'s light/dark theme.';
+  'Call one ExcaliFlow UI tool per turn. Include pulses via pulseNodeIds. Use short labels and zones for adjacent nodes.';
 
 server.registerTool(
   'open_excaliflow',
   {
     title: 'ExcaliFlow',
-    description: `Open or update the interactive ExcaliFlow studio workspace (renders in a side pane or sidebar on hosts that support it, or inline/fullscreen otherwise). Use this when the user wants a persistent workspace alongside chat; use draw_diagram for inline chat cards. Calling with {} opens the latest diagram; passing nodes/edges/pulseNodeIds draws and pulses live in one single call (never chain open_excaliflow + draw_diagram or pulse_flow). ${DIAGRAM_DESIGN_GUIDE}`,
+    description: `Open the ExcaliFlow studio beside chat. Pass {} for the latest diagram or supply nodes to draw in the studio. ${DIAGRAM_DESIGN_GUIDE}`,
     inputSchema: {
-      diagramId: z.string().optional().describe('Existing diagram ID to load or update'),
+      diagramId: z.string().optional().describe('Existing diagram ID'),
       title: z.string().optional().describe('Short diagram title'),
-      direction: z.string().optional().describe('Preferred layout direction: LR (left-to-right pipeline) or TB (top-to-bottom stack); auto-optimized if needed'),
-      nodes: z.array(NodeInputSchema).optional().describe('Optional nodes to draw live in the pane (omit to load existing diagram)'),
-      edges: z.array(EdgeInputSchema).optional().describe('Optional directed connectors between nodes'),
-      zones: z.array(ZoneInputSchema).optional().describe('Optional translucent architectural layer backdrops grouping adjacent nodeIds'),
-      flowMode: z.string().optional().describe('Animated flow particle style: comets (default), pulses, neon, or dashed'),
-      flowSpeed: z.number().optional().describe('Flow particle speed multiplier from 0.2 to 5.0 (default: 1.0)'),
-      surface: z.string().optional().describe('Optional fixed surface (#faf8f4 warm white or #000000 dark black); omit to follow the user\'s light/dark theme'),
-      pulseNodeIds: z.array(z.string()).optional().describe('Optional node IDs (or titles) to fire a causal energy pulse from immediately after opening/drawing'),
-      pulseMessage: z.string().optional().describe('Optional short toast caption when pulsing')
+      direction: z.string().optional().describe('Layout: LR or TB'),
+      nodes: z.array(NodeInputSchema).optional().describe('Omit to load an existing diagram'),
+      edges: z.array(EdgeInputSchema).optional().describe('Directed edges'),
+      zones: z.array(ZoneInputSchema).optional().describe('Groups of adjacent nodes'),
+      flowMode: z.string().optional().describe('comets (default), pulses, neon, dashed'),
+      flowSpeed: z.number().optional().describe('0.2 to 5, default 1'),
+      surface: z.string().optional().describe('light or dark. Defaults to host theme'),
+      pulseNodeIds: z.array(z.string()).optional().describe('Node IDs or titles to pulse'),
+      pulseMessage: z.string().optional().describe('Pulse caption')
     },
     _meta: PANE_META
   },
@@ -1460,15 +1474,13 @@ server.registerTool(
 
     const pulseIds = resolvePulseNodeIds(args.pulseNodeIds, rec.diagram?.elements, warnings);
     const openUrl = getOpenUrl(rec.diagramId);
-    const pulseNote = pulseIds.length ? `\nPulsed nodes: [${pulseIds.join(', ')}].` : '';
-    return {
-      content: [{ type: 'text', text: `${summarizeRecord(rec, warnings)}${pulseNote}${openUrl ? `\nStandalone URL: ${openUrl}` : ''}` }],
-      structuredContent: buildStructuredDiagramPayload(rec, {
-        explicitSurface: Boolean(normSurface || rec.diagram?.userCustomSurface),
-        animateDrawIn,
-        ...(pulseIds.length ? { pulseNodeIds: pulseIds, toast: args.pulseMessage || `Pulsed ${pulseIds.join(', ')}` } : {})
-      })
-    };
+    const pulseNote = pulseIds.length ? `\nPulsed: ${pulseIds.join(', ')}` : '';
+    const text = `${summarizeRecord(rec, warnings, 'Opened')}${pulseNote}${openUrl ? `\nStandalone URL: ${openUrl}` : ''}`;
+    return buildDiagramResult(rec, text, {
+      explicitSurface: Boolean(normSurface || rec.diagram?.userCustomSurface),
+      animateDrawIn,
+      ...(pulseIds.length ? { pulseNodeIds: pulseIds, toast: args.pulseMessage || `Pulsed ${pulseIds.join(', ')}` } : {})
+    });
   }
 );
 
@@ -1476,19 +1488,19 @@ server.registerTool(
   'draw_diagram',
   {
     title: 'Draw ExcaliFlow Diagram (Inline)',
-    description: `Draw an animated hand-drawn architecture or workflow diagram inline directly in chat with live progressive draw-in, soft pastel fills, semantic zones, flowing causal connectors, and optional immediate flow pulse (via \`pulseNodeIds\`). Use open_excaliflow instead when the user asks to open the side pane. ${DIAGRAM_DESIGN_GUIDE}`,
+    description: `Draw an animated architecture or workflow diagram inline in chat. ${DIAGRAM_DESIGN_GUIDE}`,
     inputSchema: {
       title: z.string().optional().describe('Short diagram title'),
-      direction: z.string().optional().describe('Preferred layout direction: LR (left-to-right) or TB (top-to-bottom); auto-optimized for readability'),
-      nodes: z.array(NodeInputSchema).optional().describe('Nodes in the diagram (omit or pass [] for a blank canvas)'),
-      edges: z.array(EdgeInputSchema).optional().describe('Directed connectors between nodes'),
-      zones: z.array(ZoneInputSchema).optional().describe('Optional translucent layer backdrops grouping adjacent nodeIds'),
-      diagramId: z.string().optional().describe('Optional explicit diagram ID to create or overwrite'),
-      flowMode: z.string().optional().describe('Animated flow particle style: comets (default), pulses, neon, or dashed'),
-      flowSpeed: z.number().optional().describe('Flow particle speed multiplier from 0.2 to 5.0 (default: 1.0)'),
-      surface: z.string().optional().describe('Optional fixed surface (#faf8f4 warm white or #000000 dark black); omit to follow the user\'s light/dark theme'),
-      pulseNodeIds: z.array(z.string()).optional().describe('Optional node IDs (or titles) to fire a causal energy pulse from right after draw-in — use this instead of a separate pulse_flow call'),
-      pulseMessage: z.string().optional().describe('Optional short toast caption when pulsing')
+      direction: z.string().optional().describe('Layout: LR or TB'),
+      nodes: z.array(NodeInputSchema).optional().describe('Omit or pass [] for a blank canvas'),
+      edges: z.array(EdgeInputSchema).optional().describe('Directed edges'),
+      zones: z.array(ZoneInputSchema).optional().describe('Groups of adjacent nodes'),
+      diagramId: z.string().optional().describe('ID to create or overwrite'),
+      flowMode: z.string().optional().describe('comets (default), pulses, neon, dashed'),
+      flowSpeed: z.number().optional().describe('0.2 to 5, default 1'),
+      surface: z.string().optional().describe('light or dark. Defaults to host theme'),
+      pulseNodeIds: z.array(z.string()).optional().describe('Node IDs or titles to pulse'),
+      pulseMessage: z.string().optional().describe('Pulse caption')
     },
     _meta: INLINE_META
   },
@@ -1520,15 +1532,13 @@ server.registerTool(
     });
     const pulseIds = resolvePulseNodeIds(args.pulseNodeIds, rec.diagram?.elements, warnings);
     const openUrl = getOpenUrl(rec.diagramId);
-    const pulseNote = pulseIds.length ? `\nPulsed nodes: [${pulseIds.join(', ')}].` : '';
-    return {
-      content: [{ type: 'text', text: `Drew ${summarizeRecord(rec, warnings)}${pulseNote}${openUrl ? `\nOpen in ExcaliFlow: ${openUrl}` : ''}` }],
-      structuredContent: buildStructuredDiagramPayload(rec, {
-        explicitSurface: Boolean(normSurface),
-        animateDrawIn: elements.length > 0,
-        ...(pulseIds.length ? { pulseNodeIds: pulseIds, toast: args.pulseMessage || `Pulsed ${pulseIds.join(', ')}` } : {})
-      })
-    };
+    const pulseNote = pulseIds.length ? `\nPulsed: ${pulseIds.join(', ')}` : '';
+    const text = `${summarizeRecord(rec, warnings, 'Drew')}${pulseNote}${openUrl ? `\nOpen in ExcaliFlow: ${openUrl}` : ''}`;
+    return buildDiagramResult(rec, text, {
+      explicitSurface: Boolean(normSurface),
+      animateDrawIn: elements.length > 0,
+      ...(pulseIds.length ? { pulseNodeIds: pulseIds, toast: args.pulseMessage || `Pulsed ${pulseIds.join(', ')}` } : {})
+    });
   }
 );
 
@@ -1565,32 +1575,32 @@ server.registerTool(
   'patch_diagram',
   {
     title: 'Patch ExcaliFlow Diagram',
-    description: 'Incrementally add, update, or remove nodes, connectors, and zones (or change surface/direction/flow settings and pulse nodes) on an existing ExcaliFlow diagram without redrawing from scratch. Call ONCE per turn — pass `pulseNodeIds` here instead of chaining a separate `pulse_flow` call.',
+    description: 'Edit nodes, edges, zones, layout, or flow on an existing diagram. Call once per turn and include any pulses via pulseNodeIds.',
     inputSchema: {
-      diagramId: z.string().optional().describe('Target diagram ID (defaults to most recently active diagram; returns error if explicit ID does not exist)'),
-      title: z.string().optional().describe('Optional new diagram title'),
-      direction: z.string().optional().describe('Optional relayout direction: LR or TB (re-layouts diagram cleanly in that direction when provided)'),
-      surface: z.string().optional().describe('Optional fixed surface (#faf8f4 warm white or #000000 dark black, or light/dark)'),
-      addNodes: z.array(NodeInputSchema).optional().describe('New nodes to append cleanly without overlapping existing nodes'),
+      diagramId: z.string().optional().describe('Defaults to active diagram'),
+      title: z.string().optional().describe('New diagram title'),
+      direction: z.string().optional().describe('Relayout: LR or TB'),
+      surface: z.string().optional().describe('light or dark'),
+      addNodes: z.array(NodeInputSchema).optional().describe('Nodes to add'),
       updateNodes: z.array(z.object({
-        id: z.string().describe('Existing node ID (or display title) to update'),
-        text: z.string().optional().describe('Updated 2-line "Title\\nSubtitle" label'),
+        id: z.string().describe('Node ID or title'),
+        text: z.string().optional().describe('Short "Title\\nSubtitle" label'),
         label: z.string().optional().describe('Alias for text'),
-        subtitle: z.string().optional().describe('Optional subtitle line'),
-        type: z.string().optional().describe('Updated shape type (rectangle, ellipse, diamond, sticky, text)'),
-        color: z.string().optional().describe('Updated semantic color'),
-        fillStyle: z.string().optional().describe('Updated fill style (solid, hachure, cross-hatch, none)')
-      }).passthrough()).optional().describe('Existing nodes to modify in place'),
-      removeNodeIds: z.array(z.string()).optional().describe('Node IDs (or titles) to delete (connected edges and emptied zones are pruned automatically)'),
-      addEdges: z.array(EdgeInputSchema).optional().describe('New directed connectors between existing or newly added nodes'),
+        subtitle: z.string().optional().describe('Second label line'),
+        type: z.string().optional().describe('Shape: rectangle, ellipse, diamond, sticky, text'),
+        color: z.string().optional().describe('Color name or hex'),
+        fillStyle: z.string().optional().describe('solid, hachure, cross-hatch, none')
+      }).passthrough()).optional().describe('Nodes to change'),
+      removeNodeIds: z.array(z.string()).optional().describe('Node IDs or titles. Prunes attached edges and empty zones.'),
+      addEdges: z.array(EdgeInputSchema).optional().describe('Directed edges to add'),
       removeEdgeIds: z.array(z.string()).optional().describe('Edge IDs to remove'),
-      addZones: z.array(ZoneInputSchema).optional().describe('New semantic zone backdrops grouping adjacent existing/added nodeIds'),
+      addZones: z.array(ZoneInputSchema).optional().describe('Zones to add'),
       removeZoneIds: z.array(z.string()).optional().describe('Zone IDs to remove'),
-      flowMode: z.string().optional().describe('Updated flow particle style: comets, pulses, neon, or dashed'),
-      flowSpeed: z.number().optional().describe('Updated flow speed multiplier (0.2-5.0)'),
-      flowEnabled: z.boolean().optional().describe('Enable or pause animated flow particles'),
-      pulseNodeIds: z.array(z.string()).optional().describe('Optional node IDs (or titles) to fire a causal energy pulse from after patching — use this instead of a separate pulse_flow call'),
-      pulseMessage: z.string().optional().describe('Optional short toast caption when pulsing')
+      flowMode: z.string().optional().describe('comets, pulses, neon, dashed'),
+      flowSpeed: z.number().optional().describe('0.2 to 5'),
+      flowEnabled: z.boolean().optional().describe('Animate flow'),
+      pulseNodeIds: z.array(z.string()).optional().describe('Node IDs or titles to pulse'),
+      pulseMessage: z.string().optional().describe('Pulse caption')
     },
     _meta: INLINE_META
   },
@@ -1837,21 +1847,20 @@ server.registerTool(
       }
     });
     const pulseIds = resolvePulseNodeIds(args.pulseNodeIds, updated.diagram?.elements, warnings);
-    const pulseNote = pulseIds.length ? ` Pulsed [${pulseIds.join(', ')}].` : '';
-    return {
-      content: [{ type: 'text', text: `Patched ${summarizeRecord(updated, warnings)} (+${addedIds.length} new items).${pulseNote}` }],
-      structuredContent: buildStructuredDiagramPayload(updated, {
-        explicitSurface: Boolean(normSurface || updated.diagram?.userCustomSurface),
-        animateDrawIn: addedIds.length > 0,
-        animateElementIds: addedIds,
-        ...(pulseIds.length ? { pulseNodeIds: pulseIds } : {}),
-        toast: args.pulseMessage || (pulseIds.length
-          ? `Updated & pulsed ${pulseIds.join(', ')}`
-          : (addedIds.length > 0
-              ? `Added ${addedIds.length} element${addedIds.length === 1 ? '' : 's'}`
-              : (mutationCount > 0 ? 'Diagram updated' : 'No matching elements changed')))
-      })
-    };
+    const additionsNote = addedIds.length ? `\nAdded: ${addedIds.length} elements` : '';
+    const pulseNote = pulseIds.length ? `\nPulsed: ${pulseIds.join(', ')}` : '';
+    const text = `${summarizeRecord(updated, warnings, 'Patched')}${additionsNote}${pulseNote}`;
+    return buildDiagramResult(updated, text, {
+      explicitSurface: Boolean(normSurface || updated.diagram?.userCustomSurface),
+      animateDrawIn: addedIds.length > 0,
+      animateElementIds: addedIds,
+      ...(pulseIds.length ? { pulseNodeIds: pulseIds } : {}),
+      toast: args.pulseMessage || (pulseIds.length
+        ? `Updated & pulsed ${pulseIds.join(', ')}`
+        : (addedIds.length > 0
+            ? `Added ${addedIds.length} element${addedIds.length === 1 ? '' : 's'}`
+            : (mutationCount > 0 ? 'Diagram updated' : 'No matching elements changed')))
+    });
   }
 );
 
@@ -1859,11 +1868,11 @@ server.registerTool(
   'pulse_flow',
   {
     title: 'Pulse Flow Burst',
-    description: 'Fire an animated causal energy pulse burst from one or more nodes on an ALREADY-DRAWN diagram. Use ONLY as a standalone follow-up turn; if drawing or patching in the same turn, pass `pulseNodeIds` directly to `draw_diagram`, `patch_diagram`, or `open_excaliflow` instead so you do not open two diagram windows.',
+    description: 'Pulse nodes on an existing diagram as a standalone follow-up. For pulses with edits, pass pulseNodeIds in the editing tool.',
     inputSchema: {
-      diagramId: z.string().optional().describe('Target diagram ID (defaults to most recently active diagram; returns error if explicit ID does not exist)'),
-      nodeIds: z.array(z.string()).min(1).describe('Existing node IDs (or display titles) to pulse from'),
-      message: z.string().optional().describe('Optional short toast caption shown on canvas')
+      diagramId: z.string().optional().describe('Defaults to active diagram'),
+      nodeIds: z.array(z.string()).min(1).describe('Node IDs or titles to pulse'),
+      message: z.string().optional().describe('Pulse caption')
     },
     _meta: INLINE_META
   },
@@ -1888,13 +1897,11 @@ server.registerTool(
         content: [{ type: 'text', text: `None of nodeIds [${args.nodeIds.join(', ')}] exist in "${rec.title}". Valid node IDs: ${allIds.join(', ')}` }]
       };
     }
-    return {
-      content: [{ type: 'text', text: `Pulsed nodes [${validIds.join(', ')}] in "${rec.title}".${warnings.length ? ` ${warnings.join(' ')}` : ''}` }],
-      structuredContent: buildStructuredDiagramPayload(rec, {
-        pulseNodeIds: validIds,
-        toast: args.message || `Pulsed ${validIds.join(', ')}`
-      })
-    };
+    const text = `Pulsed ${validIds.join(', ')} in ${describeRecord(rec)}.${warnings.length ? ` ${warnings.join(' ')}` : ''}`;
+    return buildDiagramResult(rec, text, {
+      pulseNodeIds: validIds,
+      toast: args.message || `Pulsed ${validIds.join(', ')}`
+    });
   }
 );
 

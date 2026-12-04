@@ -1,3 +1,4 @@
+// Modified for ExcaliFlow Compact. Compact model context and scene metadata support.
 import {
   App,
   applyDocumentTheme,
@@ -450,29 +451,23 @@ import {
     const zones = els.filter(e => e.type === 'zone');
     const arrows = els.filter(e => e.type === 'arrow');
     const selected = Array.from(window.state?.selectedIds || []);
-    const nodeMap = new Map(nodes.map(n => [n.id, n]));
-    const activeId = getActiveDiagramId();
 
     const nodeLines = nodes.map(n => {
-      const selTag = selected.includes(n.id) ? ' [SELECTED]' : '';
-      const pos = Number.isFinite(n.x) && Number.isFinite(n.y) ? ` @(${Math.round(n.x)},${Math.round(n.y)})` : '';
-      return `- ${n.id} (${n.type}, ${n.strokeColor}${pos}): "${String(n.text || '').replace(/\n/g, ' / ')}"${selTag}`;
+      const pos = Number.isFinite(n.x) && Number.isFinite(n.y) ? ` @${Math.round(n.x)},${Math.round(n.y)}` : '';
+      return `${n.id} ${JSON.stringify(n.text || '')} (${n.type} ${n.strokeColor}${pos})`;
     });
-    const edgeLines = arrows.map(a => {
-      const fromId = a.startBinding?.elementId || 'free';
-      const toId = a.endBinding?.elementId || 'free';
-      const fromLbl = nodeMap.get(fromId)?.text?.replace(/\n/g, ' / ') || fromId;
-      const toLbl = nodeMap.get(toId)?.text?.replace(/\n/g, ' / ') || toId;
-      return `- ${a.id}: ${fromId} ("${fromLbl}") -> ${toId} ("${toLbl}")`;
+    const edgeLines = arrows.map(a => `${a.id} ${a.startBinding?.elementId || '?'}->${a.endBinding?.elementId || '?'}`);
+    const zoneLines = zones.map(z => {
+      const members = Array.isArray(z.memberIds) ? ` [${z.memberIds.join(', ')}]` : '';
+      return `${z.id} ${JSON.stringify(z.text || '')}${members}`;
     });
 
     return [
-      `ExcaliFlow Diagram: "${currentTitle}" (id: ${activeId || 'unsaved'}, rev: ${currentRevision || 1})`,
-      ...(zones.length ? [`Zones: ${zones.map(z => `${z.id} ("${z.text}")`).join(', ')}`] : []),
-      `Nodes (${nodes.length}):`,
-      ...nodeLines,
-      `Connectors (${arrows.length}):`,
-      ...edgeLines
+      `ExcaliFlow ${JSON.stringify(currentTitle)} (id: ${getActiveDiagramId() || 'unsaved'}, rev: ${getActiveRevision() || 1})`,
+      `Nodes: ${nodeLines.join(', ') || 'none'}`,
+      ...(edgeLines.length ? [`Edges: ${edgeLines.join(', ')}`] : []),
+      ...(zoneLines.length ? [`Zones: ${zoneLines.join(', ')}`] : []),
+      ...(selected.length ? [`Selected: ${selected.join(', ')}`] : [])
     ].join('\n');
   }
 
@@ -694,7 +689,6 @@ import {
     document.body.classList.remove('mcp-app-loading');
     lastStreamedSignature = '';
 
-    // Trajectory 1 MiB cap fallback: fetch full diagram via app-only app_load_diagram
     if (sc.loadFromServer && sc.diagramId && !sc.diagram) {
       loadDiagramFromServer(sc.diagramId, {
         animateDrawIn: sc.animateDrawIn,
@@ -702,7 +696,7 @@ import {
         pulseNodeIds: sc.pulseNodeIds,
         toast: sc.toast
       }).then(ok => {
-        if (!ok) showErrorBanner('Diagram is large and could not be fetched from ExcaliFlow storage.');
+        if (!ok) showErrorBanner('Could not load this diagram from ExcaliFlow storage.');
       });
       return;
     }
@@ -831,7 +825,10 @@ import {
       return;
     }
     if (result?.structuredContent) {
-      applyStructuredPayload(result.structuredContent);
+      const diagram = result._meta?.['excaliflow/diagram'];
+      applyStructuredPayload(Array.isArray(diagram?.elements)
+        ? { ...result.structuredContent, diagram }
+        : result.structuredContent);
     } else {
       document.body.classList.remove('mcp-app-loading');
       if (!hasHydratedDiagram) {
