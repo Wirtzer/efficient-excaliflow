@@ -4,7 +4,9 @@ ExcaliFlow draws editable system diagrams with live animated flow directly in a 
 
 Mermaid used **33% fewer tool-argument tokens** in our four-diagram offline A/B (886 → 595).
 
-![ExcaliFlow chat demo showing animated arrows, Edit, a label change, and the saved revision](assets/excaliflow-mermaid-chat.gif)
+![A website launch request becomes an animated ExcaliFlow diagram, then opens in an expanded view](assets/excaliflow-chat-style.gif)
+
+*Staged chat preview with the live ExcaliFlow canvas. The preview supplies the Expand button.*
 
 [Run the chat demo](#run-the-demo-in-chat) · [See the A/B results](#mermaid-input-ab)
 
