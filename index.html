@@ -3300,6 +3300,29 @@
       ctx.restore();
     }
 
+    function wrapZoneCaption(ctx, text, availableWidth) {
+      const lines = [];
+      let line = '';
+      for (const word of text.split(/\s+/)) {
+        const combined = line ? `${line} ${word}` : word;
+        if (ctx.measureText(combined).width <= availableWidth) {
+          line = combined;
+          continue;
+        }
+        if (line) lines.push(line);
+        line = '';
+        for (const character of word) {
+          if (line && ctx.measureText(line + character).width > availableWidth) {
+            lines.push(line);
+            line = '';
+          }
+          line += character;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    }
+
     function drawZoneLabel(ctx, el, opts = {}) {
       if (!el || el.type !== 'zone' || !el.text || !String(el.text).trim()) return;
       const canvasBg = opts.canvasBg || state.canvasBg;
@@ -3308,15 +3331,17 @@
       const w = Math.max(40, el.width || 240);
       const z = opts.forExport ? 1 : (state.zoom || 1);
       const labelFontPx = Math.max(10.5, Math.min(13.5, 10.2 / Math.max(0.68, z)));
-      const labelText = String(el.text).toUpperCase();
+      const labelText = String(el.text).trim().toUpperCase();
 
       ctx.save();
       ctx.font = `700 ${labelFontPx}px ${FONT_MAP.sans}`;
-      const tw = ctx.measureText(labelText).width;
       const padX = Math.max(7, labelFontPx * 0.55);
       const padY = Math.max(3, labelFontPx * 0.24);
-      const pillW = Math.min(w - 20, tw + padX * 2);
-      const pillH = labelFontPx + padY * 2;
+      const maxTextW = Math.max(12, w - 24 - padX * 2);
+      const lines = wrapZoneCaption(ctx, labelText, maxTextW);
+      const lineHeight = labelFontPx * 1.18;
+      const pillW = Math.min(w, Math.max(...lines.map(line => ctx.measureText(line).width)) + padX * 2);
+      const pillH = labelFontPx + (lines.length - 1) * lineHeight + padY * 2;
 
       // Smart corner selection: avoid any incoming arrow crossing the top border near the pill
       let pillX = el.x + 12;
@@ -3360,15 +3385,8 @@
       ctx.globalAlpha = isDark ? 0.96 : 0.92;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      const maxTextW = Math.max(20, pillW - padX * 2);
-      let drawnLabel = labelText;
-      if (tw > maxTextW && drawnLabel.length > 3) {
-        while (drawnLabel.length > 3 && ctx.measureText(`${drawnLabel}…`).width > maxTextW) {
-          drawnLabel = drawnLabel.slice(0, -1);
-        }
-        drawnLabel = `${drawnLabel}…`;
-      }
-      ctx.fillText(drawnLabel, pillX + padX, pillY + pillH / 2, maxTextW);
+      const firstLineY = pillY + padY + labelFontPx / 2;
+      lines.forEach((line, i) => ctx.fillText(line, pillX + padX, firstLineY + i * lineHeight, maxTextW));
       ctx.restore();
     }
 

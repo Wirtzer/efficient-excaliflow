@@ -120,10 +120,9 @@ const MCP_EXTRA_CSS = `
       font-weight: 600;
       color: var(--text-primary);
       padding: 0 4px;
-      max-width: min(360px, calc(100vw - 260px));
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      max-width: min(360px, max(7rem, calc(100vw - 260px)));
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     #mcpStatusPill {
       position: fixed;
