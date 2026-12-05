@@ -7,6 +7,7 @@
   "scripts": {
     "postinstall": "node build-app.mjs",
     "build": "node build-app.mjs",
+    "pack:runtime": "node pack-runtime.mjs",
     "start": "node server.mjs",
     "verify": "node verify-mcp.mjs",
     "install-antigravity": "node plugin/install-antigravity.mjs",

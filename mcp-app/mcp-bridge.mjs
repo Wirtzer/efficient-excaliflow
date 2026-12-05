@@ -32,7 +32,26 @@ import {
   let hasHydratedDiagram = false;
   let sawToolLifecycle = false;
 
-  document.body.classList.add('mcp-app-mode', 'mcp-app-loading');
+  document.body.classList.add('mcp-app-mode', 'mcp-app-loading', 'mcp-view-mode');
+  const isViewing = () => document.body.classList.contains('mcp-view-mode');
+  const canvas = document.getElementById('interactiveCanvas');
+  window.setTool?.('hand');
+
+  window.addEventListener('keydown', e => {
+    const usesButtonNavigation = e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.key === 'Tab');
+    if (isViewing() || usesButtonNavigation) e.stopImmediatePropagation();
+  }, true);
+  window.addEventListener('drop', e => {
+    if (!isViewing()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  canvas?.addEventListener('dblclick', e => {
+    if (isViewing()) e.stopImmediatePropagation();
+  }, true);
+  canvas?.addEventListener('pointermove', e => {
+    if (isViewing() && !window.state?.drag) e.stopImmediatePropagation();
+  }, true);
 
   function getActiveTab() {
     if (!window.state?.tabs) return null;
@@ -90,7 +109,8 @@ import {
 
   function detectInlineSurface(ctx) {
     if (ctx?.displayMode === 'fullscreen') return false;
-    // Once connected, containerDimensions.maxHeight is Antigravity's authoritative inline signal (SKILL.md)
+    if (ctx?.displayMode === 'inline') return true;
+    // Antigravity can signal an inline card with maxHeight alone.
     if (isConnected) {
       return typeof ctx?.containerDimensions?.maxHeight === 'number';
     }
@@ -113,13 +133,13 @@ import {
   }
 
   function applyInlineHeight(ctx) {
-    if (!isInlineMode) {
+    const maxH = ctx?.containerDimensions?.maxHeight;
+    if (!isInlineMode || typeof maxH !== 'number') {
       document.documentElement.classList.remove('mcp-inline-mode');
       document.body.classList.remove('mcp-inline-mode');
       document.documentElement.style.removeProperty('--mcp-inline-height');
       return;
     }
-    const maxH = ctx?.containerDimensions?.maxHeight || 760;
     const desiredH = computeDesiredInlineHeight(maxH);
     document.documentElement.classList.add('mcp-inline-mode');
     document.body.classList.add('mcp-inline-mode');
@@ -232,7 +252,6 @@ import {
   function injectMcpToolbar() {
     if (document.getElementById('mcpActionBar')) return;
 
-    // Minimalist top-left floating title + flow toggle for clean inline gallery view
     const headerChip = document.createElement('div');
     headerChip.id = 'mcpInlineHeader';
     headerChip.className = 'glass-panel';
@@ -247,7 +266,6 @@ import {
     `;
     document.body.appendChild(headerChip);
 
-    // Whisper-quiet floating Excalidraw-style inline micro-dock (always directly editable — zero manual Edit toggle)
     const toolDock = document.createElement('div');
     toolDock.id = 'mcpInlineToolDock';
     toolDock.className = 'glass-panel';
@@ -283,7 +301,6 @@ import {
     `;
     document.body.appendChild(toolDock);
 
-    // Bottom-right sleek action pill (edits & selection auto-sync to Antigravity chat — zero manual toggles)
     const bar = document.createElement('div');
     bar.id = 'mcpActionBar';
     bar.className = 'glass-panel';
@@ -305,6 +322,14 @@ import {
       </button>
     `;
     document.body.appendChild(bar);
+    const editModeBtn = document.createElement('button');
+    editModeBtn.id = 'mcpEditModeBtn';
+    editModeBtn.type = 'button';
+    editModeBtn.className = 'ui-btn primary';
+    editModeBtn.setAttribute('aria-controls', 'mcpInlineToolDock topHeaderBar');
+    editModeBtn.setAttribute('aria-expanded', 'false');
+    editModeBtn.textContent = 'Edit';
+    document.getElementById('zoomPill').appendChild(editModeBtn);
 
     const status = document.createElement('div');
     status.id = 'mcpStatusPill';
@@ -339,6 +364,26 @@ import {
         btn.classList.toggle('active', btn.getAttribute('data-mcp-tool') === active);
       });
     };
+    editModeBtn.addEventListener('click', () => {
+      const state = window.state;
+      if (!state || state.drag) return;
+      const editing = isViewing();
+      if (!editing) {
+        window.commitInlineEditor?.();
+        state.selectedIds.clear();
+        state.hoveredId = null;
+        state.hoveredPort = null;
+        state.hoveredArrowHandle = null;
+        state.hoveredResizeHandle = null;
+        window.dismissGhostSuggestion?.();
+        window.syncUIWithSelection?.();
+      }
+      document.body.classList.toggle('mcp-view-mode', !editing);
+      window.setTool?.(editing ? 'select' : 'hand');
+      editModeBtn.textContent = editing ? 'Done' : 'Edit';
+      editModeBtn.setAttribute('aria-expanded', String(editing));
+      syncInlineToolHighlight();
+    });
     toolDock.querySelectorAll('[data-mcp-tool]').forEach(btn => {
       btn.addEventListener('click', () => {
         const t = btn.getAttribute('data-mcp-tool');

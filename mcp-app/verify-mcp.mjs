@@ -10,6 +10,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { EXTENSION_ID, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const verifyServerEntry = process.env.EXCALIFLOW_VERIFY_SERVER_ENTRY;
+const serverEntry = verifyServerEntry ? path.resolve(verifyServerEntry) : path.join(__dirname, 'server.mjs');
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'excaliflow-mcp-test-'));
 
 async function verifyCompactAppResults() {
@@ -17,8 +19,8 @@ async function verifyCompactAppResults() {
     capabilities: { extensions: { [EXTENSION_ID]: { mimeTypes: [RESOURCE_MIME_TYPE] } } }
   });
   const transport = new StdioClientTransport({
-    command: 'node',
-    args: [path.join(__dirname, 'server.mjs'), `--data_dir=${tmpDataDir}`],
+    command: process.execPath,
+    args: [serverEntry, `--data_dir=${tmpDataDir}`],
     stderr: 'pipe'
   });
   await client.connect(transport);
@@ -89,6 +91,65 @@ async function verifyCompactAppResults() {
     const full = await call('app_load_diagram', { diagramId: large.structuredContent.diagramId });
     assert.deepStrictEqual(full.structuredContent.diagram.elements[0].points, points);
     console.log('[PASS] 12. Negotiated compact results, app scene metadata, revisions, animation, pulses & full-scene fallback verified');
+
+    const { tools } = await client.listTools();
+    const drawSchema = tools.find(tool => tool.name === 'draw_diagram').inputSchema;
+    assert.strictEqual(drawSchema.properties.mermaid?.type, 'string', 'Draw must advertise Mermaid input');
+    const common = { title: 'Mermaid input parity', flowMode: 'pulses', pulseNodeIds: ['user'] };
+    const jsonDraw = await call('draw_diagram', {
+      ...common, diagramId: 'mermaid-reference', direction: 'TB',
+      nodes: [
+        { id: 'user', text: 'Your request', type: 'ellipse' },
+        { id: 'review', text: 'Ready?', type: 'diamond' },
+        { id: 'save', text: 'Saved diagram' }
+      ],
+      edges: [
+        { id: 'first', from: 'user', to: 'review' },
+        { id: 'second', from: 'review', to: 'save', strokeStyle: 'dotted' }
+      ],
+      zones: [{ id: 'result', label: 'Review steps', nodeIds: ['review', 'save'] }]
+    });
+    const mermaidDraw = await call('draw_diagram', {
+      ...common, diagramId: 'mermaid-parity',
+      mermaid: [
+        'flowchart TB',
+        'user(("Your request"))',
+        'subgraph result["Review steps"]',
+        '  review{"Ready?"}',
+        '  save["Saved diagram"]',
+        'end',
+        'user first@--> review',
+        'review second@-.-> save'
+      ].join('\n')
+    });
+    assert(!jsonDraw.isError && !mermaidDraw.isError, JSON.stringify(mermaidDraw.content));
+    assert.deepStrictEqual(mermaidDraw.structuredContent.pulseNodeIds, ['user']);
+    assert.strictEqual(mermaidDraw.structuredContent.animateDrawIn, true);
+    const mermaidScene = mermaidDraw._meta['excaliflow/diagram'];
+    const jsonScene = jsonDraw._meta['excaliflow/diagram'];
+    const byId = diagram => Object.fromEntries(diagram.elements.map(element => [element.id, element]));
+    assert.deepStrictEqual(byId(mermaidScene), byId(jsonScene));
+    assert.strictEqual(mermaidScene.flowEnabled, true);
+    assert.strictEqual(mermaidScene.flowMode, 'pulses');
+    const edited = await call('patch_diagram', {
+      diagramId: 'mermaid-parity', updateNodes: [{ id: 'save', text: 'Reviewed and saved' }]
+    });
+    assert(!edited.isError);
+    const revision = edited.structuredContent.revision;
+    for (const bad of [
+      { mermaid: 'sequenceDiagram\na->>b: hello' },
+      { mermaid: 'flowchart TB\na["unclosed]' },
+      { mermaid: 'flowchart TB\na -->', nodes: [] },
+      { mermaid: '%%{init: {}}%%\nflowchart TB\na --> b' },
+      { mermaid: 'flowchart TB\na --> b\nclick a "https://example.com"' }
+    ]) {
+      const rejected = await call('draw_diagram', { diagramId: 'mermaid-parity', ...bad });
+      assert(rejected.isError, 'Invalid Mermaid must fail before storing a scene');
+    }
+    const stored = await call('app_load_diagram', { diagramId: 'mermaid-parity' });
+    assert.strictEqual(stored.structuredContent.revision, revision);
+    assert.strictEqual(byId(stored.structuredContent.diagram).save.text, 'Reviewed and saved');
+    console.log('[PASS] 13. Mermaid tool schema, graph and animation parity, editing, and rejected input without writes verified');
   } finally {
     await client.close();
   }
@@ -97,8 +158,8 @@ async function verifyCompactAppResults() {
 async function run() {
   console.log('--- ExcaliFlow MCP App End-to-End Verification ---');
   const transport = new StdioClientTransport({
-    command: 'node',
-    args: [path.join(__dirname, 'server.mjs'), `--data_dir=${tmpDataDir}`],
+    command: process.execPath,
+    args: [serverEntry, `--data_dir=${tmpDataDir}`],
     stderr: 'pipe'
   });
 

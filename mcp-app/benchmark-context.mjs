@@ -33,8 +33,17 @@ async function waitFor(callback, message) {
   throw new Error(message);
 }
 
-async function runWorkflow(browser, client, html, title, labels, { reloadScene = false } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1360, height: 900 } });
+async function runWorkflow(browser, client, html, title, labels, {
+  reloadScene = false, verifyChatView = false, mermaidInput = false
+} = {}) {
+  const viewport = verifyChatView ? { width: 960, height: 550 } : { width: 1360, height: 900 };
+  const hostContext = verifyChatView
+    ? { theme: 'light', displayMode: 'inline', containerDimensions: {
+      width: viewport.width, ...(labels.length < 10 ? { maxHeight: viewport.height } : {})
+    } }
+    : { theme: 'light', displayMode: 'fullscreen', containerDimensions: viewport };
+  const page = await browser.newPage({ viewport });
+  page.setDefaultTimeout(8000);
   const updates = [];
   const errors = [];
   let initialized = false;
@@ -47,7 +56,7 @@ async function runWorkflow(browser, client, html, title, labels, { reloadScene =
         protocolVersion: params.protocolVersion,
         hostInfo: { name: 'Excaliflow benchmark', version: '1' },
         hostCapabilities: { serverTools: {}, updateModelContext: {} },
-        hostContext: { theme: 'light', displayMode: 'fullscreen', containerDimensions: { width: 1360, height: 900 } }
+        hostContext
       };
       if (method === 'ui/notifications/initialized') initialized = true;
       if (method === 'ui/update-model-context') updates.push(params);
@@ -106,7 +115,18 @@ async function runWorkflow(browser, client, html, title, labels, { reloadScene =
     }));
     const edges = nodes.slice(1).map(({ id }, i) => ({ id: `e${i + 1}`, from: nodes[i].id, to: id }));
     const zones = [{ id: 'entry', label: 'Entry', nodeIds: ['n1', 'n2'] }];
-    const drawn = await call('draw_diagram', { diagramId, title, nodes, edges, zones });
+    const graph = mermaidInput ? {
+      mermaid: [
+        'flowchart TB',
+        'subgraph entry["Entry"]',
+        `n1((${JSON.stringify(nodes[0].text)}))`,
+        `n2[${JSON.stringify(nodes[1].text)}]`,
+        'end',
+        ...nodes.slice(2).map(({ id, text }) => `${id}[${JSON.stringify(text)}]`),
+        ...edges.map(({ id, from, to }) => `${from} ${id}@--> ${to}`)
+      ].join('\n')
+    } : { nodes, edges, zones };
+    const drawn = await call('draw_diagram', { diagramId, title, ...graph });
     assert.equal(drawn.diagramId, diagramId);
     await frame.waitForFunction(n => window.state?.elements.length === n, nodes.length + edges.length + zones.length);
 
@@ -127,6 +147,72 @@ async function runWorkflow(browser, client, html, title, labels, { reloadScene =
     assert.equal(reopened.diagramId, diagramId);
     await frame.waitForFunction(() => window.state?.elements.some(el => el.id === 'n2' && el.text === 'Reviewed step'));
     await frame.waitForFunction(() => window.state?.activePulses.length === 0);
+    if (verifyChatView) {
+      if (mermaidInput) {
+        const ink = await frame.locator('#interactiveCanvas').evaluate(canvas => canvas.toDataURL());
+        await frame.waitForFunction(previous => {
+          return window.state.flowEnabled && document.getElementById('interactiveCanvas').toDataURL() !== previous;
+        }, ink, { timeout: 4000 });
+      }
+      const toolbars = frame.locator('#bottomToolDock:visible, #mcpInlineToolDock:visible');
+      const edit = frame.getByRole('button', { name: 'Edit', exact: true });
+      const done = frame.getByRole('button', { name: 'Done', exact: true });
+      const editor = frame.locator('#inlineTextEditor');
+      const canvas = frame.locator('#interactiveCanvas');
+      await edit.waitFor({ timeout: 4000 });
+      assert.equal(await toolbars.count(), 0, 'Chat card must open with drawing tools hidden');
+      const zoom = await frame.locator('#zoomResetBtn').innerText();
+      await frame.getByRole('button', { name: 'Zoom In', exact: true }).click();
+      assert.notEqual(await frame.locator('#zoomResetBtn').innerText(), zoom);
+      const count = await frame.evaluate(() => window.state.elements.length);
+      const position = await canvas.boundingBox();
+      const scrollX = await frame.evaluate(() => window.state.scrollX);
+      await page.mouse.move(position.x + 120, position.y + 120);
+      await page.mouse.down();
+      await page.mouse.move(position.x + 150, position.y + 120, { steps: 4 });
+      await page.mouse.up();
+      assert.notEqual(await frame.evaluate(() => window.state.scrollX), scrollX);
+      const blank = { x: 120, y: 120 };
+      await canvas.dblclick({ position: blank });
+      await page.keyboard.press('2');
+      await canvas.dblclick({ position: blank });
+      await page.keyboard.press('Delete');
+      assert.equal(await editor.isVisible(), false, 'View mode must suppress canvas editing');
+      assert.equal(await frame.evaluate(() => window.state.elements.length), count);
+      const viewed = (await client.callTool({
+        name: 'app_load_diagram', arguments: { diagramId }
+      })).structuredContent;
+      assert.equal(viewed.revision, reopened.revision);
+      assert.equal(saves, 0, 'Viewing must never send a browser save');
+
+      await edit.focus();
+      await page.keyboard.press('Space');
+      await done.waitFor();
+      assert.equal(await toolbars.count(), 1, 'Edit must reveal the drawing controls');
+      await canvas.dblclick({ position: blank });
+      await editor.fill('New node from chat', { timeout: 4000 });
+      await done.click();
+      await edit.waitFor();
+      assert.equal(await toolbars.count(), 0, 'Done must hide the drawing tools again');
+      await waitFor(() => saves > 0 && updates.at(-1)?.content[0].text.includes('New node from chat'),
+        'Done did not save and sync the edit');
+      const saved = (await client.callTool({
+        name: 'app_load_diagram', arguments: { diagramId }
+      })).structuredContent;
+      assert(saved.revision > viewed.revision);
+      assert.equal(saved.diagram.elements.length, count + 1);
+      assert(saved.diagram.elements.some(el => el.text === 'New node from chat'));
+      assert(saved.diagram.elements.some(el => el.id === 'n2' && el.text === 'Reviewed step'));
+      assert.match(updates.at(-1).content[0].text, new RegExp(`rev: ${saved.revision}\\b`));
+      const openedAfterEdit = await call('open_excaliflow', { diagramId });
+      assert.equal(openedAfterEdit.revision, saved.revision);
+      await edit.waitFor();
+      assert.equal(await toolbars.count(), 0, 'A saved diagram must reopen in view mode');
+      assert.deepEqual(errors, [], 'Canvas raised an uncaught error');
+      return { title, saves, revision: saved.revision, maxHeight: hostContext.containerDimensions.maxHeight };
+    }
+    const edit = frame.getByRole('button', { name: 'Edit', exact: true });
+    if (await edit.isVisible()) await edit.click();
     await frame.locator('#masterFlowBtn').click({ timeout: 4000 });
     await waitFor(() => saves === 1 && updates.length > 0, 'Browser edit did not persist and sync to model context');
     const persisted = await client.callTool({ name: 'app_load_diagram', arguments: { diagramId } });
@@ -180,23 +266,30 @@ async function runSide(browser, directory, options) {
 }
 
 const [baseline, candidate = fileURLToPath(new URL('.', import.meta.url)), runs = '1'] = process.argv.slice(2);
-assert(baseline, 'Usage: node benchmark-context.mjs BASELINE_MCP_DIR [CANDIDATE_MCP_DIR] [RUNS]');
+assert(baseline, 'Usage: node benchmark-context.mjs BASELINE_MCP_DIR [CANDIDATE_MCP_DIR] [RUNS], or --verify-chat-view/--verify-mermaid [MCP_DIR]');
 assert(/^[1-9]\d*$/.test(runs), 'RUNS must be a positive integer');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  const samples = [];
-  for (let run = 0; run < Number(runs); run++) {
-    const before = await runSide(browser, resolve(baseline));
-    const after = await runSide(browser, resolve(candidate));
-    samples.push({ before, after });
-    console.error(`Run ${run + 1}: both versions rendered, patched, pulsed, reopened and saved both fixtures`);
+  if (baseline === '--verify-chat-view' || baseline === '--verify-mermaid') {
+    const { workflows } = await runSide(browser, resolve(candidate), {
+      verifyChatView: true, mermaidInput: baseline === '--verify-mermaid'
+    });
+    console.log(JSON.stringify({ chatViewChecks: workflows }));
+  } else {
+    const samples = [];
+    for (let run = 0; run < Number(runs); run++) {
+      const before = await runSide(browser, resolve(baseline));
+      const after = await runSide(browser, resolve(candidate));
+      samples.push({ before, after });
+      console.error(`Run ${run + 1}: both versions rendered, patched, pulsed, reopened and saved both fixtures`);
+    }
+    const fallback = await runSide(browser, resolve(candidate), { reloadScene: true });
+    console.error(`Metadata-stripped host: candidate also passed both fixtures`);
+    const fallbackChecks = fallback.workflows.map(({ title, modelCalls, saves, sceneFetches }) => ({
+      title, modelCalls, saves, sceneFetches
+    }));
+    console.log(JSON.stringify({ samples, fallbackChecks }));
   }
-  const fallback = await runSide(browser, resolve(candidate), { reloadScene: true });
-  console.error(`Metadata-stripped host: candidate also passed both fixtures`);
-  const fallbackChecks = fallback.workflows.map(({ title, modelCalls, saves, sceneFetches }) => ({
-    title, modelCalls, saves, sceneFetches
-  }));
-  console.log(JSON.stringify({ samples, fallbackChecks }));
 } finally {
   await browser.close();
 }

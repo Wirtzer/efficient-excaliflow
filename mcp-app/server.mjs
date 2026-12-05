@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { getUiCapability, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
+import { MAX_MERMAID_LENGTH, parseMermaidFlowchart } from './mermaid-flowchart.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STANDALONE_HTML_PATH = path.resolve(__dirname, '..', 'index.html');
@@ -1493,6 +1494,7 @@ server.registerTool(
       title: z.string().optional().describe('Short diagram title'),
       direction: z.string().optional().describe('Layout: LR or TB'),
       nodes: z.array(NodeInputSchema).optional().describe('Omit or pass [] for a blank canvas'),
+      mermaid: z.string().min(1).max(MAX_MERMAID_LENGTH).optional().describe('Flowchart LR, TB, or TD text with plain labels, --> or -.-> arrows, and flat subgraphs. Omit direction, nodes, edges, and zones when using Mermaid.'),
       edges: z.array(EdgeInputSchema).optional().describe('Directed edges'),
       zones: z.array(ZoneInputSchema).optional().describe('Groups of adjacent nodes'),
       diagramId: z.string().optional().describe('ID to create or overwrite'),
@@ -1505,19 +1507,32 @@ server.registerTool(
     _meta: INLINE_META
   },
   async (args = {}) => {
+    const hasMermaid = args.mermaid !== undefined;
+    if (hasMermaid && ['nodes', 'edges', 'zones', 'direction'].some(field => args[field] !== undefined)) {
+      throw new Error('Choose one graph input. Remove direction, nodes, edges, and zones when passing mermaid.');
+    }
+    const graph = hasMermaid ? parseMermaidFlowchart(args.mermaid) : args;
     const warnings = [];
     const normSurface = normalizeSurface(args.surface);
-    const normDir = normalizeDirection(args.direction);
+    const normDir = normalizeDirection(graph.direction);
     const normFlowMode = normalizeFlowMode(args.flowMode, 'comets');
     const normFlowSpeed = normalizeFlowSpeed(args.flowSpeed, 1.0);
-    const rawNodes = Array.isArray(args.nodes) ? args.nodes : [];
+    const rawNodes = Array.isArray(graph.nodes) ? graph.nodes : [];
     const elements = rawNodes.length > 0
-      ? buildElementsFromSpec(rawNodes, args.edges || [], {
+      ? buildElementsFromSpec(rawNodes, graph.edges || [], {
           direction: normDir,
-          zones: args.zones || [],
+          zones: graph.zones || [],
           warnings
         })
       : [];
+    if (hasMermaid) {
+      for (const zone of graph.zones) {
+        const rendered = elements.find(element => element.type === 'zone' && element.id === zone.id);
+        if (rendered?.memberIds.length !== zone.nodeIds.length) {
+          throw new Error('ExcaliFlow could not draw subgraph "' + zone.id + '" as one zone. Group adjacent nodes with room for a zone, or remove the subgraph.');
+        }
+      }
+    }
     const rec = saveDiagramRecord({
       diagramId: args.diagramId,
       title: args.title || (rawNodes.length > 0 ? 'ExcaliFlow Diagram' : 'Blank Canvas'),
