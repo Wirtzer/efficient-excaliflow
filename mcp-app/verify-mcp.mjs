@@ -31,7 +31,10 @@ async function verifyCompactAppResults() {
       title: 'Compact Flow',
       nodes: [{ id: 'a', text: 'Client' }, { id: 'b', text: 'Gateway' }, { id: 'c', text: 'Store' }],
       edges: [{ id: 'ab', from: 'a', to: 'b' }, { id: 'bc', from: 'b', to: 'c' }],
-      zones: [{ id: 'z', label: 'Layer', nodeIds: ['b', 'c'] }],
+      zones: [
+        { id: 'z', title: 'Request routing, retry decisions, and durable result persistence', nodeIds: ['b', 'c'] },
+        { id: 'vague', label: 'Layer', nodeIds: ['a'] }
+      ],
       pulseNodeIds: ['a']
     });
     assert(!draw.isError);
@@ -44,13 +47,15 @@ async function verifyCompactAppResults() {
     const [summary] = draw.content;
     for (const expected of [
       '"Compact Flow" (id: compact-flow, rev: 1)',
-      'a "Client"', 'b "Gateway"', 'c "Store"', 'ab a->b', 'bc b->c', 'z "Layer" [b, c]'
+      'a "Client"', 'b "Gateway"', 'c "Store"', 'ab a->b', 'bc b->c', 'z "Request routing, retry decisions, and durable result persistence" [b, c]'
     ]) {
       assert(summary.text.includes(expected), `Model summary missing ${expected}`);
     }
     assert.strictEqual(details.loadFromServer, true, 'Metadata-stripping hosts must have a fallback');
     const scene = meta?.['excaliflow/diagram'];
     assert.strictEqual(scene?.elements.length, 6, 'Full scene must remain in app metadata');
+    assert(summary.text.includes('describe what the group does'), 'Generic caption must give a useful correction');
+    assert(!scene.elements.some(e => e.id === 'vague'), 'Generic zones should be omitted');
     const loaded = await call('app_load_diagram', { diagramId: details.diagramId });
     assert.deepStrictEqual(loaded.structuredContent.diagram, scene, 'Fallback must resolve the same scene');
     const unchanged = await call('app_load_diagram', { diagramId: details.diagramId, sinceRevision: details.revision });
@@ -93,6 +98,21 @@ async function verifyCompactAppResults() {
     console.log('[PASS] 12. Negotiated compact results, app scene metadata, revisions, animation, pulses & full-scene fallback verified');
 
     const { tools } = await client.listTools();
+    for (const name of ['draw_diagram', 'open_excaliflow', 'patch_diagram']) {
+      const tool = tools.find(item => item.name === name);
+      assert(tool.description.includes('Name zones by purpose'), `${name} must advertise useful zone guidance`);
+    }
+    const patchedNames = await call('patch_diagram', {
+      diagramId: 'compact-flow',
+      removeZoneIds: ['z'],
+      addZones: [
+        { id: 'source', text: 'Verify the paper and hold mismatched evidence for manual review', nodeIds: ['b', 'c'] },
+        { id: 'unnamed', nodeIds: ['a'] }
+      ]
+    });
+    assert(!patchedNames.isError);
+    assert(patchedNames.content[0].text.includes('source "Verify the paper and hold mismatched evidence for manual review"'));
+    assert(patchedNames.content[0].text.includes('Skipped zone "unnamed": describe what the group does.'));
     const drawSchema = tools.find(tool => tool.name === 'draw_diagram').inputSchema;
     assert.strictEqual(drawSchema.properties.mermaid?.type, 'string', 'Draw must advertise Mermaid input');
     const common = { title: 'Mermaid input parity', flowMode: 'pulses', pulseNodeIds: ['user'] };

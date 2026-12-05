@@ -343,6 +343,19 @@ const arrowTextCtx = createMockCtx();
 app.drawElementText(arrowTextCtx, arrowWithText, { forExport: true });
 assert.strictEqual(arrowTextCtx.calls.filter(c => c.fn === 'fillText').length, 0, 'drawElementText must never write text on arrows');
 
+// Zone captions retain every character and wrap within a narrow diagram group.
+const zoneCaptionCtx = createMockCtx();
+const caption = 'Research intake and source verification across multiple stages';
+sandbox.drawZoneLabel(zoneCaptionCtx,
+  { type: 'zone', x: 20, y: 70, width: 195, text: caption, strokeColor: '#526B9A' },
+  { forExport: true });
+const zoneCaptionLines = zoneCaptionCtx.calls.filter(c => c.fn === 'fillText');
+assert(zoneCaptionLines.length > 1, 'Long zone caption must wrap within its group');
+assert.strictEqual(zoneCaptionLines.map(c => c.text).join(' '), caption.toUpperCase(),
+  'Wrapping must retain the full caption text');
+assert(zoneCaptionLines.every((line, i) => i === 0 || line.y > zoneCaptionLines[i - 1].y),
+  'Caption lines must occupy distinct rows');
+
 // Tool Lock ('Q')
 assert.strictEqual(app.state.toolLocked, false, 'Tool lock starts false');
 app.handleKeyDown({ key: 'q' });

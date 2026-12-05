@@ -373,6 +373,15 @@ function angleToSide(angle) {
   return 'left';
 }
 
+function normalizeZoneCaption(zone, warnings) {
+  for (const value of [zone.label, zone.title, zone.text]) {
+    const caption = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+    if (caption && !/^(?:layer|zone|group)(?:\s*[-_#]?\s*\d+)?$/i.test(caption)) return caption;
+  }
+  warnings.push(`Skipped zone "${zone.id || '(unnamed)'}": describe what the group does.`);
+  return '';
+}
+
 function normalizeNodeText(rawText, fallback = 'Node', subtitle = '') {
   const base = String(rawText || '').trim();
   const sub = String(subtitle || '').trim();
@@ -997,7 +1006,8 @@ function buildElementsFromSpec(rawNodes = [], rawEdges = [], opts = {}) {
   for (let i = 0; i < rawZones.length; i++) {
     const rz = rawZones[i];
     if (!rz || !Array.isArray(rz.nodeIds) || rz.nodeIds.length === 0) continue;
-    const zLabel = rz.label || rz.title || rz.text || `Layer ${i + 1}`;
+    const zLabel = normalizeZoneCaption(rz, warnings);
+    if (!zLabel) continue;
     const members = [];
     const seenMembers = new Set();
     for (const rawId of rz.nodeIds) {
@@ -1026,7 +1036,7 @@ function buildElementsFromSpec(rawNodes = [], rawEdges = [], opts = {}) {
     }
     const validClusters = clusters.length === 1 ? clusters : clusters.filter(c => c.nodes.length >= 2);
     if (validClusters.length === 0) {
-      warnings.push(`Skipped zone "${rz.label || rz.id || i + 1}": member nodes span non-adjacent layers across the diagram.`);
+      warnings.push(`Skipped zone "${zLabel}": member nodes span non-adjacent layers across the diagram.`);
       continue;
     }
     for (let ci = 0; ci < validClusters.length; ci++) {
@@ -1052,7 +1062,7 @@ function buildElementsFromSpec(rawNodes = [], rawEdges = [], opts = {}) {
       const swallowsNonMember = nodes.some(n => !memberSet.has(n.id) && boxesOverlap(candBox, n, -4));
       const overlapsZone = zones.some(z => boxesOverlap(candBox, z, 2));
       if (swallowsNonMember || overlapsZone) {
-        warnings.push(`Skipped zone "${rz.label || rz.id || i + 1}": bounding box would overlap ${swallowsNonMember ? 'non-member nodes' : 'another zone'}.`);
+        warnings.push(`Skipped zone "${zLabel}": bounding box would overlap ${swallowsNonMember ? 'non-member nodes' : 'another zone'}.`);
         continue;
       }
 
@@ -1066,7 +1076,7 @@ function buildElementsFromSpec(rawNodes = [], rawEdges = [], opts = {}) {
         y: candBox.y,
         width: candBox.width,
         height: candBox.height,
-        text: String(rz.label || rz.text || 'Layer').slice(0, 48),
+        text: zLabel,
         strokeColor: color,
         fillStyle: 'solid',
         strokeWidth: 1.5,
@@ -1334,10 +1344,10 @@ const EdgeInputSchema = z.object({
 
 const ZoneInputSchema = z.object({
   id: z.string().optional().describe('Unique zone ID'),
-  label: z.string().optional().describe('Layer name'),
+  label: z.string().optional().describe('Purpose of the group, e.g. Research intake and verification'),
   title: z.string().optional().describe('Alias for label'),
   text: z.string().optional().describe('Alias for label'),
-  nodeIds: z.array(z.string()).optional().describe('Adjacent node IDs in this layer'),
+  nodeIds: z.array(z.string()).optional().describe('Adjacent node IDs that serve this purpose'),
   color: z.string().optional().describe('Zone accent color')
 }).passthrough();
 
@@ -1395,7 +1405,9 @@ const APP_ONLY_META = {
 };
 
 const DIAGRAM_DESIGN_GUIDE =
-  'Call one ExcaliFlow UI tool per turn. Include pulses via pulseNodeIds. Use short labels and zones for adjacent nodes.';
+  'Show the main path first. Use short action labels and subtitles only for useful detail. ' +
+  'Name zones by purpose, such as Research intake and verification. Omit zones without a clear purpose. ' +
+  'Use dashed edges for optional paths. Call one UI tool per turn and include pulses via pulseNodeIds.';
 
 server.registerTool(
   'open_excaliflow',
@@ -1590,7 +1602,7 @@ server.registerTool(
   'patch_diagram',
   {
     title: 'Patch ExcaliFlow Diagram',
-    description: 'Edit nodes, edges, zones, layout, or flow on an existing diagram. Call once per turn and include any pulses via pulseNodeIds.',
+    description: `Edit nodes, edges, zones, layout, or flow on an existing diagram. ${DIAGRAM_DESIGN_GUIDE}`,
     inputSchema: {
       diagramId: z.string().optional().describe('Defaults to active diagram'),
       title: z.string().optional().describe('New diagram title'),
@@ -1746,7 +1758,9 @@ server.registerTool(
       const nodeMap = new Map(allNodesNow.map(n => [n.id, n]));
       for (let i = 0; i < args.addZones.length; i++) {
         const rz = args.addZones[i];
-        const zLabel = rz?.label || rz?.title || rz?.text || 'Layer';
+        if (!rz) continue;
+        const zLabel = normalizeZoneCaption(rz, warnings);
+        if (!zLabel) continue;
         const members = (rz?.nodeIds || [])
           .map(rawId => resolveNodeId(rawId, allNodesNow))
           .map(id => (id ? nodeMap.get(id) : null))
@@ -1761,7 +1775,7 @@ server.registerTool(
           type: 'zone',
           memberIds: members.map(m => m.id),
           x: 0, y: 0, width: 100, height: 100,
-          text: String(zLabel).slice(0, 48),
+          text: zLabel,
           strokeColor: normalizeColor(rz.color, members[0].strokeColor),
           fillStyle: 'solid',
           strokeWidth: 1.5,
