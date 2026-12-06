@@ -903,6 +903,9 @@
       transform: translateX(-50%) translateY(-6px);
       z-index: 40;
       padding: 6px 14px;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      overflow-wrap: anywhere;
       font-size: 12px;
       font-weight: 500;
       opacity: 0;
@@ -1233,6 +1236,7 @@
           <svg class="ui-icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
         </button>
         <div id="exportDropdown" class="dropdown-menu glass-panel">
+          <button id="btnCheckLayout" class="ui-btn menu-item"><span>Check Layout</span></button>
           <button id="btnExportSvg" class="ui-btn menu-item"><span>Export Animated SVG</span><span>.svg</span></button>
           <button id="btnCopyPng" class="ui-btn menu-item"><span>Copy 2x PNG</span><span>⌘⇧C</span></button>
           <button id="btnRecordVideo" class="ui-btn menu-item"><span>Record 60fps Video</span><span>.webm</span></button>
@@ -2431,6 +2435,10 @@
       return map;
     }
 
+    function arrowHeadLength(strokeWidth) {
+      return Math.max(11, strokeWidth * 4.6);
+    }
+
     function getArrowGeometry(el, elementsMap = null) {
       const map = elementsMap || getElementMap();
       const startShape = el.startBinding?.elementId ? map.get(el.startBinding.elementId) : null;
@@ -3128,7 +3136,7 @@
       const tipAngle = typeof geom.tipAngle === 'number'
         ? geom.tipAngle
         : Math.atan2(endSample.ty, endSample.tx);
-      const headLen = Math.max(11, sw * 4.6);
+      const headLen = arrowHeadLength(sw);
       const spread = 0.44;
       ctx.beginPath();
       ctx.moveTo(
@@ -5129,6 +5137,7 @@
         seed,
         versionNonce: 1,
         flowEnabled: props.flowEnabled !== false,
+        ...(type === 'arrow' && typeof props.failureRecovery === 'string' ? { failureRecovery: props.failureRecovery } : {}),
         startBinding: props.startBinding || null,
         endBinding: props.endBinding || null,
         memberIds: Array.isArray(props.memberIds) ? [...props.memberIds] : undefined,
@@ -5702,6 +5711,7 @@
         if (c.endBinding?.elementId && idMap.has(c.endBinding.elementId)) {
           c.endBinding.elementId = idMap.get(c.endBinding.elementId);
         }
+        if (idMap.has(c.failureRecovery)) c.failureRecovery = idMap.get(c.failureRecovery);
         state.elements.push(c);
       }
       state.selectedIds = new Set(clones.map(c => c.id));
@@ -6825,14 +6835,154 @@
       setTimeout(() => { try { URL.revokeObjectURL(url); } catch {} }, 1000);
     }
 
-    function showToast(msg) {
+    function showToast(msg, duration = 2200) {
       if (typeof document === 'undefined') return;
       const t = document.getElementById('studioToast');
       if (!t) return;
       t.textContent = msg;
       t.classList.add('show');
       clearTimeout(t._timer);
-      t._timer = setTimeout(() => t.classList.remove('show'), 2200);
+      t._timer = setTimeout(() => t.classList.remove('show'), duration);
+    }
+
+    function arrowPathsCross(first, second) {
+      const epsilon = 1e-8;
+      for (let i = 1; i < first.length; i++) {
+        const a = first[i - 1];
+        const b = first[i];
+        const rx = b.x - a.x;
+        const ry = b.y - a.y;
+        for (let j = 1; j < second.length; j++) {
+          const c = second[j - 1];
+          const d = second[j];
+          if (Math.max(a.x, b.x) < Math.min(c.x, d.x) || Math.max(c.x, d.x) < Math.min(a.x, b.x) ||
+              Math.max(a.y, b.y) < Math.min(c.y, d.y) || Math.max(c.y, d.y) < Math.min(a.y, b.y)) continue;
+          const sx = d.x - c.x;
+          const sy = d.y - c.y;
+          const determinant = rx * sy - ry * sx;
+          if (Math.abs(determinant) <= epsilon * Math.hypot(rx, ry) * Math.hypot(sx, sy)) continue;
+          const tx = c.x - a.x;
+          const ty = c.y - a.y;
+          const t = (tx * sy - ty * sx) / determinant;
+          const u = (tx * ry - ty * rx) / determinant;
+          if (t < -epsilon || t > 1 + epsilon || u < -epsilon || u > 1 + epsilon) continue;
+          if (t > epsilon && t < 1 - epsilon && u > epsilon && u < 1 - epsilon) return true;
+
+          // At a sampled vertex, a crossing has four arms that alternate between the two arrows.
+          const firstBefore = first[t <= epsilon ? i - 2 : i - 1];
+          const firstAfter = first[t >= 1 - epsilon ? i + 1 : i];
+          const secondBefore = second[u <= epsilon ? j - 2 : j - 1];
+          const secondAfter = second[u >= 1 - epsilon ? j + 1 : j];
+          if (!firstBefore || !firstAfter || !secondBefore || !secondAfter) continue;
+          const x = a.x + t * rx;
+          const y = a.y + t * ry;
+          const arms = [firstBefore, firstAfter, secondBefore, secondAfter]
+            .map((point, index) => ({ angle: Math.atan2(point.y - y, point.x - x), first: index < 2 }))
+            .sort((one, two) => one.angle - two.angle);
+          if (arms.every((arm, index) => {
+            const next = arms[(index + 1) % arms.length];
+            const angleGap = index < arms.length - 1 ? next.angle - arm.angle : next.angle + 2 * Math.PI - arm.angle;
+            return arm.first !== next.first && angleGap > epsilon;
+          })) return true;
+        }
+      }
+      return false;
+    }
+
+    function findWorkflowLayoutIssue(elements) {
+      const elementsMap = getElementMap(elements);
+      const nodes = new Set();
+      const arrows = [];
+      for (const el of elements) {
+        if (el.type !== 'arrow') continue;
+        const from = elementsMap.get(el.startBinding?.elementId);
+        const to = elementsMap.get(el.endBinding?.elementId);
+        if (!isNodeElement(from) || !isNodeElement(to)) {
+          if (typeof el.failureRecovery === 'string') return 'Reconnect both endpoints of the marked failure arrow.';
+          continue;
+        }
+        nodes.add(from);
+        nodes.add(to);
+        const { samples, totalLen } = getArrowGeometry(el, elementsMap);
+        const bounds = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+        for (const { x, y } of samples) {
+          bounds.left = Math.min(bounds.left, x);
+          bounds.right = Math.max(bounds.right, x);
+          bounds.top = Math.min(bounds.top, y);
+          bounds.bottom = Math.max(bounds.bottom, y);
+        }
+        arrows.push({ from, to, samples, bounds, totalLen, failureRecovery: el.failureRecovery, headLength: arrowHeadLength(Number(el.strokeWidth) || 2.2) });
+      }
+
+      const shapes = [...nodes].filter(el => el.type !== 'text');
+      const cards = shapes.filter(el => el.type === 'rectangle' || el.type === 'sticky');
+      const cardName = el => `“${String(el.text || '').trim().split('\n')[0].trim() || el.id}”`;
+      const arrowName = ({ from, to }) => `${cardName(from)} → ${cardName(to)}`;
+      const next = new Map();
+      for (const { from, to, failureRecovery } of arrows) {
+        if (typeof failureRecovery === 'string') continue;
+        const children = next.get(from.id) || [];
+        children.push(to.id);
+        next.set(from.id, children);
+      }
+      for (const arrow of arrows) {
+        const targetId = arrow.failureRecovery;
+        if (typeof targetId !== 'string') continue;
+        const target = elementsMap.get(targetId);
+        if (!isNodeElement(target)) return `Name a recovery or handoff node for ${arrowName(arrow)}.`;
+        const seen = new Set();
+        const pending = [arrow.to.id];
+        while (pending.length) {
+          const current = pending.pop();
+          if (seen.has(current)) continue;
+          seen.add(current);
+          for (const child of next.get(current) || []) pending.push(child);
+        }
+        if (!seen.has(targetId)) return `Connect the failure branch ${arrowName(arrow)} to ${cardName(target)}.`;
+      }
+
+      for (let i = 0; i < cards.length; i++) {
+        const a = cards[i];
+        for (let j = i + 1; j < cards.length; j++) {
+          const b = cards[j];
+          if (Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x) &&
+              Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y)) {
+            return `${cardName(a)} and ${cardName(b)} overlap. Move the cards apart.`;
+          }
+        }
+      }
+
+      for (let i = 0; i < arrows.length; i++) {
+        const arrow = arrows[i];
+        if (arrow.totalLen < 3 * arrow.headLength) {
+          return `Lengthen ${arrowName(arrow)} to leave room for the arrow shaft.`;
+        }
+        for (const card of shapes) {
+          if (card === arrow.from || card === arrow.to) continue;
+          if (arrow.bounds.right <= card.x || card.x + card.width <= arrow.bounds.left ||
+              arrow.bounds.bottom <= card.y || card.y + card.height <= arrow.bounds.top) continue;
+          if (arrow.samples.some((end, index) => {
+            if (index === 0) return false;
+            const start = arrow.samples[index - 1];
+            return clipSegmentToShape(card, start.x, start.y, end.x, end.y);
+          })) return `Reroute ${arrowName(arrow)} around ${cardName(card)}.`;
+        }
+        for (let j = i + 1; j < arrows.length; j++) {
+          const other = arrows[j];
+          if (arrow.bounds.right < other.bounds.left || other.bounds.right < arrow.bounds.left ||
+              arrow.bounds.bottom < other.bounds.top || other.bounds.bottom < arrow.bounds.top) continue;
+          if (arrowPathsCross(arrow.samples, other.samples)) {
+            return `Separate crossing arrows ${arrowName(arrow)} and ${arrowName(other)}.`;
+          }
+        }
+      }
+      return null;
+    }
+
+    function checkWorkflowLayout(elements, prefix = '') {
+      const issue = findWorkflowLayoutIssue(elements);
+      if (issue) showToast(prefix + issue, 6500);
+      return !issue;
     }
 
     function save2xPng() {
@@ -6938,6 +7088,7 @@
 
     function buildAnimatedSvgString(opts = {}) {
       const elements = opts.elements || state.elements;
+      if (!checkWorkflowLayout(elements, 'Export blocked. ')) return null;
       const canvasBg = opts.canvasBg || state.canvasBg;
       const isDark = isDarkSurface(canvasBg);
       const bounds = getDiagramExportBounds(48);
@@ -7056,7 +7207,7 @@
         // Arrowhead
         const endSample = geom.samples[geom.samples.length - 1] || { tx: 1, ty: 0 };
         const tipAngle = typeof geom.tipAngle === 'number' ? geom.tipAngle : Math.atan2(endSample.ty, endSample.tx);
-        const headLen = Math.max(11, sw * 4.6);
+        const headLen = arrowHeadLength(sw);
         const spread = 0.44;
         const hRec = new SvgPathRecorder();
         hRec.moveTo(geom.p1.x - headLen * Math.cos(tipAngle - spread), geom.p1.y - headLen * Math.sin(tipAngle - spread));
@@ -7160,6 +7311,7 @@
     function exportAnimatedSvg() {
       closeAllDropdowns();
       const svg = buildAnimatedSvgString();
+      if (!svg) return null;
       const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
       downloadBlob(blob, 'excaliflow-animated.svg');
       showToast('Exported Animated SVG (excaliflow-animated.svg)');
@@ -7186,6 +7338,7 @@
         showToast('Recording already in progress...');
         return;
       }
+      if (!checkWorkflowLayout(state.elements, 'Recording blocked. ')) return;
       if (typeof MediaRecorder === 'undefined') {
         showToast('MediaRecorder is not supported in this browser');
         return;
@@ -7743,6 +7896,7 @@
         if (c.endBinding?.elementId && idMap.has(c.endBinding.elementId)) {
           c.endBinding.elementId = idMap.get(c.endBinding.elementId);
         }
+        if (idMap.has(c.failureRecovery)) c.failureRecovery = idMap.get(c.failureRecovery);
       }
 
       const newTab = {
@@ -8500,6 +8654,10 @@
       });
 
       document.getElementById('btnSavePng')?.addEventListener('click', save2xPng);
+      document.getElementById('btnCheckLayout')?.addEventListener('click', () => {
+        closeAllDropdowns();
+        if (checkWorkflowLayout(state.elements)) showToast('No workflow layout issues found.');
+      });
       document.getElementById('btnExportSvg')?.addEventListener('click', exportAnimatedSvg);
       document.getElementById('btnCopyPng')?.addEventListener('click', copy2xPng);
       document.getElementById('btnAiSettings')?.addEventListener('click', openAiSettingsModal);

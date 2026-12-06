@@ -726,6 +726,7 @@ function routeEdgeList(nodes, rawEdges, opts = {}) {
       curveType,
       curveOffset,
       flowEnabled: re.flowEnabled !== false,
+      ...(typeof re.failureRecovery === 'string' ? { failureRecovery: resolveNodeId(re.failureRecovery, nodes) || re.failureRecovery } : {}),
       startBinding: { elementId: fromEl.id, focusAngle: aOut, side: angleToSide(aOut), gap: 5, ...(lockSide ? { lockSide: true } : {}) },
       endBinding: { elementId: toEl.id, focusAngle: aIn, side: angleToSide(aIn), gap: 5, ...(lockSide ? { lockSide: true } : {}) },
       seed: makeSeed(id),
@@ -1329,7 +1330,8 @@ const EdgeInputSchema = z.object({
   target: z.string().optional().describe('Alias for to'),
   curveType: z.string().optional().describe('curved (default), elbow, straight'),
   strokeStyle: z.string().optional().describe('solid (default), dashed, dotted'),
-  color: z.string().optional().describe('Defaults to source color')
+  color: z.string().optional().describe('Defaults to source color'),
+  failureRecovery: z.string().optional().describe('For every failure branch, name the node ID where work retries, resumes, or is handed to a human')
 }).passthrough();
 
 const ZoneInputSchema = z.object({
@@ -1398,7 +1400,7 @@ const APP_ONLY_META = {
 };
 
 const DIAGRAM_DESIGN_GUIDE =
-  'Call one ExcaliFlow UI tool per turn. Include pulses via pulseNodeIds. Use short labels and zones for adjacent nodes.';
+  'Call one ExcaliFlow UI tool per turn. Include pulses via pulseNodeIds. Use short labels, rectangles for actions, diamonds for decisions with labeled branches, and ovals for start and stop points. Align consecutive stages for direct arrows with room for a visible shaft. Use consistent palette colors for related stages. Keep routes clear of other cards and avoid crossing arrows. Give every failure branch a recovery or named human handoff and set its failureRecovery to that node ID.';
 
 server.registerTool(
   'open_excaliflow',
@@ -1825,7 +1827,8 @@ server.registerTool(
             to: a.endBinding.elementId,
             curveType: a.curveType,
             strokeStyle: a.strokeStyle,
-            color: a.strokeColor
+            color: a.strokeColor,
+            failureRecovery: a.failureRecovery
           })),
           {
             direction: requestedDir,

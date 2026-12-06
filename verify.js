@@ -86,6 +86,8 @@ const mockCanvas = {
   addEventListener: () => {}
 };
 
+const studioToast = { classList: { add() {}, remove() {} } };
+const buttonClicks = new Map();
 const sandbox = {
   console,
   Math,
@@ -98,6 +100,7 @@ const sandbox = {
   Map,
   Float64Array,
   JSON,
+  Blob,
    Path2D: MockPath2D,
   performance: { now: () => 1234.5 },
   requestAnimationFrame: () => 1,
@@ -119,13 +122,13 @@ const sandbox = {
   },
   document: {
     body: { classList: { toggle: () => {} } },
-    getElementById: () => ({
+    getElementById: (id) => id === 'studioToast' ? studioToast : ({
       width: 1440,
       height: 900,
       style: {},
       children: [],
       classList: { toggle: () => {}, add: () => {}, remove: () => {}, contains: () => false },
-      addEventListener: () => {},
+      addEventListener(type, fn) { if (type === 'click') buttonClicks.set(id, fn); },
       appendChild: () => {},
       replaceChildren() { this.children.length = 0; },
       getContext: () => createMockCtx()
@@ -687,6 +690,106 @@ function runMockReq(method, url, body) {
   app.handleKeyDown({ key: 'Tab', shiftKey: false });
   assert.strictEqual(app.state.elements.length, countBeforeOfflineTab + 2, 'Offline Tab must gracefully fall back to instant node chaining');
   console.log('[PASS] 12. Phase 4: server.js AI proxy guards & Ghost Tab state machine (cycle, accept, Esc, offline fallback) verified');
+
+  const card = (id, x, y) => app.createElement('rectangle', {
+    id, text: id, x, y, width: 80, height: 40
+  });
+  const arrow = (from, to, curveType = 'straight') => app.createElement('arrow', {
+    curveType,
+    startBinding: { elementId: from.id },
+    endBinding: { elementId: to.id }
+  });
+  const downloads = [];
+  app.__excaliflowDownloadBlob = (blob, filename) => {
+    downloads.push({ blob, filename });
+    return true;
+  };
+  const left = card('Start', 0, 100);
+  const right = card('Finish', 320, 100);
+  const middle = card('Review', 160, 100);
+  const lower = card('Archive', 160, 260);
+  app.state.elements = [left, right, middle, lower, arrow(left, right), arrow(middle, lower)];
+  assert.strictEqual(app.exportAnimatedSvg(), null, 'An arrow through a third card must block the SVG download');
+  assert.match(studioToast.textContent, /Start.*Finish.*Review/, 'The refusal must identify both arrow endpoints and the obstructing card');
+  assert.strictEqual(downloads.length, 0);
+  assert.strictEqual(app.buildAnimatedSvgString(), null, 'The in-chat SVG renderer must block the same layout');
+  sandbox.MediaRecorder = class {
+    constructor() { assert.fail('WebM recording must not start with a blocked layout'); }
+  };
+  buttonClicks.get('btnRecordVideo')();
+  assert.match(studioToast.textContent, /Start.*Finish.*Review/);
+  assert(!app.state.isRecording, 'WebM layout refusals must not enter recording state');
+
+  for (const type of ['diamond', 'ellipse']) {
+    middle.type = type;
+    assert.strictEqual(app.exportAnimatedSvg(), null, `An arrow crossing a connected ${type} must block export`);
+    assert.match(studioToast.textContent, /Start.*Finish.*Review/);
+  }
+  middle.type = 'rectangle';
+  middle.x = 55;
+  assert.strictEqual(app.exportAnimatedSvg(), null, 'Overlapping workflow cards must block the download');
+  assert.match(studioToast.textContent, /Start.*Review.*overlap/i);
+  assert.strictEqual(downloads.length, 0);
+
+  const topLeft = card('Top left', 0, 0);
+  const topRight = card('Top right', 320, 0);
+  const bottomLeft = card('Bottom left', 0, 200);
+  const bottomRight = card('Bottom right', 320, 200);
+  app.state.elements = [
+    topLeft, topRight, bottomLeft, bottomRight,
+    arrow(topLeft, bottomRight), arrow(bottomLeft, topRight)
+  ];
+  assert.strictEqual(app.exportAnimatedSvg(), null, 'Intersecting arrows must block export even when the intersection is at a sampled vertex');
+  assert.match(studioToast.textContent, /Top left.*Bottom right.*Bottom left.*Top right/);
+  assert.strictEqual(downloads.length, 0);
+
+  const close = card('Close step', 0, 65);
+  app.state.elements = [topLeft, close, arrow(topLeft, close)];
+  assert.strictEqual(app.exportAnimatedSvg(), null, 'A connector with an arrowhead but little shaft must block export');
+  assert.match(studioToast.textContent, /Lengthen.*Top left.*Close step.*arrow shaft/);
+  assert.strictEqual(downloads.length, 0);
+  close.y = 85;
+  assert.match(app.buildAnimatedSvgString(), /Close step/, 'Moving the nearby card should restore animated export');
+
+  const quality = card('Quality check', 0, 420);
+  const fix = card('Correct failure', 160, 420);
+  const retry = card('Retry processing', 320, 420);
+  const failure = arrow(quality, fix);
+  failure.failureRecovery = retry.id;
+  app.state.elements = [quality, fix, retry, failure];
+  assert.strictEqual(app.exportAnimatedSvg(), null, 'A declared failure with no recovery path must block export');
+  assert.match(studioToast.textContent, /Connect the failure branch.*Retry processing/);
+  failure.failureRecovery = '';
+  assert.strictEqual(app.buildAnimatedSvgString(), null, 'A failure branch must name a valid recovery step');
+  assert.match(studioToast.textContent, /Name a recovery or handoff node/);
+  failure.failureRecovery = retry.id;
+  app.state.elements.push(arrow(fix, retry));
+  assert.match(app.buildAnimatedSvgString(), /Retry processing/, 'Connecting the recovery step must restore export');
+  failure.failureRecovery = fix.id;
+  app.state.elements.pop();
+  assert.match(app.buildAnimatedSvgString(), /Correct failure/, 'A direct named human handoff can resolve a failure');
+
+  const sink = card('Destination', 320, 100);
+  const decorations = [
+    app.createElement('zone', { x: -20, y: -20, width: 450, height: 280 }),
+    card('Overlay', 5, 5),
+    app.createElement('freedraw', { x: 30, y: 25, points: [[0, 0], [340, 180]] })
+  ];
+  const incoming = [arrow(topLeft, sink), arrow(bottomLeft, sink)];
+  incoming.forEach(el => { el.endBinding.focusAngle = Math.PI; });
+  app.state.elements = [...decorations, topLeft, bottomLeft, sink, ...incoming];
+  buttonClicks.get('btnCheckLayout')();
+  assert.match(studioToast.textContent, /no workflow layout issues/i);
+  assert.match(app.exportAnimatedSvg(), /Destination/, 'Arrows that converge at a shared endpoint must export with decorations');
+  assert.strictEqual(downloads[0].filename, 'excaliflow-animated.svg');
+  assert.match(await downloads[0].blob.text(), /<svg /, 'The download must contain an SVG');
+
+  app.state.elements = [...decorations, topLeft, app.createElement('arrow', {
+    x: 0, y: 0, x2: 360, y2: 180
+  })];
+  assert.match(app.exportAnimatedSvg(), /Overlay/, 'A freehand canvas with an unbound arrow and overlapping decoration must export');
+  assert.strictEqual(downloads.length, 2);
+  console.log('[PASS] 13. Layout check and animated export guard (obstructions, overlaps, crossings, convergence, freehand)');
 
   console.log('\nALL EXCALIFLOW VERIFICATION CHECKS PASSED SUCCESSFULLY!');
 })().catch(err => {
