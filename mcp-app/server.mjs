@@ -1398,7 +1398,7 @@ const APP_ONLY_META = {
 };
 
 const DIAGRAM_DESIGN_GUIDE =
-  'Call one ExcaliFlow UI tool per turn. Include pulses via pulseNodeIds. Use short labels and zones for adjacent nodes. Align consecutive stages for direct arrows with room for a visible shaft. Use consistent palette colors for related stages. Keep routes clear of other cards and avoid crossing arrows.';
+  'Call one ExcaliFlow UI tool per turn. Include pulses via pulseNodeIds. Use short labels, rectangles for actions, diamonds for decisions with labeled branches, and ovals for start and stop points. Align consecutive stages for direct arrows with room for a visible shaft. Use consistent palette colors for related stages. Keep routes clear of other cards and avoid crossing arrows.';
 
 server.registerTool(
   'open_excaliflow',

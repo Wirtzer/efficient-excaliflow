@@ -720,6 +720,12 @@ function runMockReq(method, url, body) {
   assert.match(studioToast.textContent, /Start.*Finish.*Review/);
   assert(!app.state.isRecording, 'WebM layout refusals must not enter recording state');
 
+  for (const type of ['diamond', 'ellipse']) {
+    middle.type = type;
+    assert.strictEqual(app.exportAnimatedSvg(), null, `An arrow crossing a connected ${type} must block export`);
+    assert.match(studioToast.textContent, /Start.*Finish.*Review/);
+  }
+  middle.type = 'rectangle';
   middle.x = 55;
   assert.strictEqual(app.exportAnimatedSvg(), null, 'Overlapping workflow cards must block the download');
   assert.match(studioToast.textContent, /Start.*Review.*overlap/i);

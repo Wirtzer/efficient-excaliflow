@@ -6909,7 +6909,8 @@
         arrows.push({ from, to, samples, bounds, totalLen, headLength: arrowHeadLength(Number(el.strokeWidth) || 2.2) });
       }
 
-      const cards = [...nodes].filter(el => el.type === 'rectangle' || el.type === 'sticky');
+      const shapes = [...nodes].filter(el => el.type !== 'text');
+      const cards = shapes.filter(el => el.type === 'rectangle' || el.type === 'sticky');
       const cardName = el => `“${String(el.text || '').trim().split('\n')[0].trim() || el.id}”`;
       const arrowName = ({ from, to }) => `${cardName(from)} → ${cardName(to)}`;
       for (let i = 0; i < cards.length; i++) {
@@ -6928,7 +6929,7 @@
         if (arrow.totalLen < 3 * arrow.headLength) {
           return `Lengthen ${arrowName(arrow)} to leave room for the arrow shaft.`;
         }
-        for (const card of cards) {
+        for (const card of shapes) {
           if (card === arrow.from || card === arrow.to) continue;
           if (arrow.bounds.right <= card.x || card.x + card.width <= arrow.bounds.left ||
               arrow.bounds.bottom <= card.y || card.y + card.height <= arrow.bounds.top) continue;
