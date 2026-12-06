@@ -2435,6 +2435,10 @@
       return map;
     }
 
+    function arrowHeadLength(strokeWidth) {
+      return Math.max(11, strokeWidth * 4.6);
+    }
+
     function getArrowGeometry(el, elementsMap = null) {
       const map = elementsMap || getElementMap();
       const startShape = el.startBinding?.elementId ? map.get(el.startBinding.elementId) : null;
@@ -3132,7 +3136,7 @@
       const tipAngle = typeof geom.tipAngle === 'number'
         ? geom.tipAngle
         : Math.atan2(endSample.ty, endSample.tx);
-      const headLen = Math.max(11, sw * 4.6);
+      const headLen = arrowHeadLength(sw);
       const spread = 0.44;
       ctx.beginPath();
       ctx.moveTo(
@@ -6894,7 +6898,7 @@
         if (!isNodeElement(from) || !isNodeElement(to)) continue;
         nodes.add(from);
         nodes.add(to);
-        const { samples } = getArrowGeometry(el, elementsMap);
+        const { samples, totalLen } = getArrowGeometry(el, elementsMap);
         const bounds = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
         for (const { x, y } of samples) {
           bounds.left = Math.min(bounds.left, x);
@@ -6902,7 +6906,7 @@
           bounds.top = Math.min(bounds.top, y);
           bounds.bottom = Math.max(bounds.bottom, y);
         }
-        arrows.push({ from, to, samples, bounds });
+        arrows.push({ from, to, samples, bounds, totalLen, headLength: arrowHeadLength(Number(el.strokeWidth) || 2.2) });
       }
 
       const cards = [...nodes].filter(el => el.type === 'rectangle' || el.type === 'sticky');
@@ -6921,6 +6925,9 @@
 
       for (let i = 0; i < arrows.length; i++) {
         const arrow = arrows[i];
+        if (arrow.totalLen < 3 * arrow.headLength) {
+          return `Lengthen ${arrowName(arrow)} to leave room for the arrow shaft.`;
+        }
         for (const card of cards) {
           if (card === arrow.from || card === arrow.to) continue;
           if (arrow.bounds.right <= card.x || card.x + card.width <= arrow.bounds.left ||
@@ -7171,7 +7178,7 @@
         // Arrowhead
         const endSample = geom.samples[geom.samples.length - 1] || { tx: 1, ty: 0 };
         const tipAngle = typeof geom.tipAngle === 'number' ? geom.tipAngle : Math.atan2(endSample.ty, endSample.tx);
-        const headLen = Math.max(11, sw * 4.6);
+        const headLen = arrowHeadLength(sw);
         const spread = 0.44;
         const hRec = new SvgPathRecorder();
         hRec.moveTo(geom.p1.x - headLen * Math.cos(tipAngle - spread), geom.p1.y - headLen * Math.sin(tipAngle - spread));

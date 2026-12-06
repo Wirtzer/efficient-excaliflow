@@ -737,6 +737,14 @@ function runMockReq(method, url, body) {
   assert.match(studioToast.textContent, /Top left.*Bottom right.*Bottom left.*Top right/);
   assert.strictEqual(downloads.length, 0);
 
+  const close = card('Close step', 0, 65);
+  app.state.elements = [topLeft, close, arrow(topLeft, close)];
+  assert.strictEqual(app.exportAnimatedSvg(), null, 'A connector with an arrowhead but little shaft must block export');
+  assert.match(studioToast.textContent, /Lengthen.*Top left.*Close step.*arrow shaft/);
+  assert.strictEqual(downloads.length, 0);
+  close.y = 85;
+  assert.match(app.buildAnimatedSvgString(), /Close step/, 'Moving the nearby card should restore animated export');
+
   const sink = card('Destination', 320, 100);
   const decorations = [
     app.createElement('zone', { x: -20, y: -20, width: 450, height: 280 }),

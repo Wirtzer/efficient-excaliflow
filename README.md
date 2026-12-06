@@ -206,7 +206,7 @@ The Mermaid input supports left-to-right and top-to-bottom flowcharts with plain
 
 ### Check a workflow before sharing
 
-In the studio, choose **More actions → Check Layout**. The check uses the geometry of arrows bound at both ends. It reports the first pair of overlapping connected cards, arrow passing through another connected card, or crossing between sampled arrow centerlines. Move the named cards or reroute the named arrows, then check again. Animated SVG and WebM run the same check before export.
+In the studio, choose **More actions → Check Layout**. The check uses the geometry of arrows bound at both ends. It reports the first pair of overlapping connected cards, arrow passing through another connected card, a crossing between sampled arrow centerlines, or a bound arrow shorter than three arrowhead lengths. Move the named cards or reroute the named arrows, then check again. Animated SVG and WebM run the same check before export.
 
 The card check covers rectangles and sticky notes attached to the workflow. Arrow junctions at shared endpoints, shared segments, and freehand decorations are allowed. Preview the export to catch near misses, arrowhead and stroke clearance, and crossings between curve samples.
 
