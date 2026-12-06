@@ -5137,6 +5137,7 @@
         seed,
         versionNonce: 1,
         flowEnabled: props.flowEnabled !== false,
+        ...(type === 'arrow' && typeof props.failureRecovery === 'string' ? { failureRecovery: props.failureRecovery } : {}),
         startBinding: props.startBinding || null,
         endBinding: props.endBinding || null,
         memberIds: Array.isArray(props.memberIds) ? [...props.memberIds] : undefined,
@@ -5710,6 +5711,7 @@
         if (c.endBinding?.elementId && idMap.has(c.endBinding.elementId)) {
           c.endBinding.elementId = idMap.get(c.endBinding.elementId);
         }
+        if (idMap.has(c.failureRecovery)) c.failureRecovery = idMap.get(c.failureRecovery);
         state.elements.push(c);
       }
       state.selectedIds = new Set(clones.map(c => c.id));
@@ -6895,7 +6897,10 @@
         if (el.type !== 'arrow') continue;
         const from = elementsMap.get(el.startBinding?.elementId);
         const to = elementsMap.get(el.endBinding?.elementId);
-        if (!isNodeElement(from) || !isNodeElement(to)) continue;
+        if (!isNodeElement(from) || !isNodeElement(to)) {
+          if (typeof el.failureRecovery === 'string') return 'Reconnect both endpoints of the marked failure arrow.';
+          continue;
+        }
         nodes.add(from);
         nodes.add(to);
         const { samples, totalLen } = getArrowGeometry(el, elementsMap);
@@ -6906,13 +6911,36 @@
           bounds.top = Math.min(bounds.top, y);
           bounds.bottom = Math.max(bounds.bottom, y);
         }
-        arrows.push({ from, to, samples, bounds, totalLen, headLength: arrowHeadLength(Number(el.strokeWidth) || 2.2) });
+        arrows.push({ from, to, samples, bounds, totalLen, failureRecovery: el.failureRecovery, headLength: arrowHeadLength(Number(el.strokeWidth) || 2.2) });
       }
 
       const shapes = [...nodes].filter(el => el.type !== 'text');
       const cards = shapes.filter(el => el.type === 'rectangle' || el.type === 'sticky');
       const cardName = el => `“${String(el.text || '').trim().split('\n')[0].trim() || el.id}”`;
       const arrowName = ({ from, to }) => `${cardName(from)} → ${cardName(to)}`;
+      const next = new Map();
+      for (const { from, to, failureRecovery } of arrows) {
+        if (typeof failureRecovery === 'string') continue;
+        const children = next.get(from.id) || [];
+        children.push(to.id);
+        next.set(from.id, children);
+      }
+      for (const arrow of arrows) {
+        const targetId = arrow.failureRecovery;
+        if (typeof targetId !== 'string') continue;
+        const target = elementsMap.get(targetId);
+        if (!isNodeElement(target)) return `Name a recovery or handoff node for ${arrowName(arrow)}.`;
+        const seen = new Set();
+        const pending = [arrow.to.id];
+        while (pending.length) {
+          const current = pending.pop();
+          if (seen.has(current)) continue;
+          seen.add(current);
+          for (const child of next.get(current) || []) pending.push(child);
+        }
+        if (!seen.has(targetId)) return `Connect the failure branch ${arrowName(arrow)} to ${cardName(target)}.`;
+      }
+
       for (let i = 0; i < cards.length; i++) {
         const a = cards[i];
         for (let j = i + 1; j < cards.length; j++) {
@@ -7868,6 +7896,7 @@
         if (c.endBinding?.elementId && idMap.has(c.endBinding.elementId)) {
           c.endBinding.elementId = idMap.get(c.endBinding.elementId);
         }
+        if (idMap.has(c.failureRecovery)) c.failureRecovery = idMap.get(c.failureRecovery);
       }
 
       const newTab = {

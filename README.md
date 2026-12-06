@@ -213,6 +213,7 @@ Card overlap checks cover connected rectangles and sticky notes. Arrow obstructi
 - Use rectangles for actions, diamonds for questions with labeled outcomes, and ovals for entry and terminal states. [ASQ flowchart symbols](https://asq.org/quality-resources/flowchart)
 - Lay out the main flow left to right or top to bottom. Align adjacent cards so connectors can enter them straight, with room for both the shaft and arrowhead. Check that readers can follow every branch and where it rejoins. [NASA functional flow block diagrams](https://ntrs.nasa.gov/api/citations/20170007239/downloads/20170007239.pdf#page=167)
 - Give each card a short, meaningful label and label arrows whose purpose is unclear. Use the same palette color for related stages and keep the labels understandable in grayscale. Check legibility at the size readers will see. [Microsoft architecture diagram practices](https://learn.microsoft.com/azure/well-architected/architect-role/design-diagrams)
+- Give every failure branch a path to a named retry, correction, or human handoff. For MCP-generated diagrams, set `failureRecovery` on the outgoing failure edge to the destination node ID. The export check requires that the named node be reachable without taking another failure branch.
 - Use motion only while it helps explain the flow. Make longer motion opt-in or give readers a pause control. Provide a text description that conveys the same information without playback. [Primer motion and animation guidance](https://primer.style/accessibility/design-guidance/motion-and-animation/)
 
 ---

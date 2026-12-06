@@ -751,6 +751,24 @@ function runMockReq(method, url, body) {
   close.y = 85;
   assert.match(app.buildAnimatedSvgString(), /Close step/, 'Moving the nearby card should restore animated export');
 
+  const quality = card('Quality check', 0, 420);
+  const fix = card('Correct failure', 160, 420);
+  const retry = card('Retry processing', 320, 420);
+  const failure = arrow(quality, fix);
+  failure.failureRecovery = retry.id;
+  app.state.elements = [quality, fix, retry, failure];
+  assert.strictEqual(app.exportAnimatedSvg(), null, 'A declared failure with no recovery path must block export');
+  assert.match(studioToast.textContent, /Connect the failure branch.*Retry processing/);
+  failure.failureRecovery = '';
+  assert.strictEqual(app.buildAnimatedSvgString(), null, 'A failure branch must name a valid recovery step');
+  assert.match(studioToast.textContent, /Name a recovery or handoff node/);
+  failure.failureRecovery = retry.id;
+  app.state.elements.push(arrow(fix, retry));
+  assert.match(app.buildAnimatedSvgString(), /Retry processing/, 'Connecting the recovery step must restore export');
+  failure.failureRecovery = fix.id;
+  app.state.elements.pop();
+  assert.match(app.buildAnimatedSvgString(), /Correct failure/, 'A direct named human handoff can resolve a failure');
+
   const sink = card('Destination', 320, 100);
   const decorations = [
     app.createElement('zone', { x: -20, y: -20, width: 450, height: 280 }),
