@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Modified for ExcaliFlow Compact. Shorter tool descriptions and compact model results.
+// Modified for Efficient ExcaliFlow. Shorter tool descriptions and compact model results.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

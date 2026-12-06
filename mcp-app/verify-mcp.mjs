@@ -1,4 +1,4 @@
-// Modified for ExcaliFlow Compact. Verification for compact results and scene fallback.
+// Modified for Efficient ExcaliFlow. Verification for compact results and scene fallback.
 import assert from 'assert';
 import fs from 'fs';
 import os from 'os';

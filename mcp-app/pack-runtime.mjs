@@ -16,7 +16,7 @@ const generatedFiles = [
   'mcp-app/server.mjs',
   'mcp-app/dist/excaliflow-mcp-app.html'
 ];
-const runtimeReadme = `ExcaliFlow Compact MCP runtime
+const runtimeReadme = `Efficient ExcaliFlow MCP runtime
 
 Use Node.js 18 or later. Keep this folder together.
 In your MCP client's stdio server configuration, set the command to
@@ -53,7 +53,7 @@ function bundledPackageDirs(...metafiles) {
 
 function thirdPartyNotices(...metafiles) {
   const fontLicense = fs.readFileSync(path.join(sourceDir, 'assets', 'Excalifont-OFL.txt'), 'utf8').trim();
-  const notices = ['Third-party notices for ExcaliFlow Compact', `Excalifont\n\n${fontLicense}`];
+  const notices = ['Third-party notices for Efficient ExcaliFlow', `Excalifont\n\n${fontLicense}`];
   for (const dir of bundledPackageDirs(...metafiles)) {
     const { name, version, license } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
     const files = fs.readdirSync(dir).filter(file => /^(licen[cs]e|copying|notice|copyright)([._-]|$)/i.test(file)).sort();
@@ -94,7 +94,7 @@ async function packRuntime() {
       minify: true,
       metafile: true,
       banner: {
-        js: '/*! ExcaliFlow Compact modifies the original ExcaliFlow. This server is bundled and minified. */\n'
+        js: '/*! Efficient ExcaliFlow modifies the original ExcaliFlow. This server is bundled and minified. */\n'
           + 'import {createRequire as __bundleCreateRequire} from "node:module";const require=__bundleCreateRequire(import.meta.url);'
       }
     });

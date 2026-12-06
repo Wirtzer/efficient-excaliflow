@@ -1,20 +1,20 @@
-# ExcaliFlow Compact
+# Efficient ExcaliFlow
 
-ExcaliFlow draws editable system diagrams with live animated flow directly in a compatible MCP Apps chat. You can also open the same saved diagram in the full standalone studio.
+Efficient ExcaliFlow draws editable system diagrams with live animated flow directly in a compatible MCP Apps chat. You can also open the same saved diagram in the full standalone studio.
 
 Mermaid used **33% fewer tool-argument tokens** in our four-diagram offline A/B (886 → 595).
 
-![A website launch request becomes an animated ExcaliFlow diagram, then expands using the button beside Edit](assets/excaliflow-native-expand.gif)
+![A website launch request becomes an animated Efficient ExcaliFlow diagram, then expands using the button beside Edit](assets/excaliflow-native-expand.gif)
 
-*Staged chat preview with the live ExcaliFlow canvas. The card’s Expand button requests fullscreen from the chat host.*
+*Staged chat preview with the live Efficient ExcaliFlow canvas. The card’s Expand button requests fullscreen from the chat host.*
 
 [Run the chat demo](#run-the-demo-in-chat) · [See the A/B results](#mermaid-input-ab)
 
 ## What changed from upstream
 
-Alex Wirtzer's standalone adaptation of [the original ExcaliFlow](https://github.com/Shubhamsaboo/awesome-llm-apps/tree/b3b6915e897d44f2721144ba325d317938eb8cc0/advanced_llm_apps/excaliflow) uses less model context for the same canvas. The original source snapshot is tagged `upstream-baseline`.
+Alex Wirtzer adapted [the original ExcaliFlow](https://github.com/Shubhamsaboo/awesome-llm-apps/tree/b3b6915e897d44f2721144ba325d317938eb8cc0/advanced_llm_apps/excaliflow) to reduce the model context needed for the same canvas. [Shubham Saboo introduced ExcaliFlow in Awesome LLM Apps](https://github.com/Shubhamsaboo/awesome-llm-apps/pull/1241). The original source snapshot is tagged `upstream-baseline`.
 
-| Area | Original ExcaliFlow | ExcaliFlow Compact |
+| Area | Original ExcaliFlow | Efficient ExcaliFlow |
 | --- | --- | --- |
 | Tool definitions | Detailed descriptions and repeated design guidance | Shorter schemas with the same four tools and accepted arguments |
 | Tool results | Scene data usually travels in `structuredContent` | Negotiated MCP Apps hosts receive the full scene in view metadata and a compact model summary. The canvas can fetch the scene through its existing app-only tool if the host strips metadata. |
@@ -29,7 +29,7 @@ Five paired Chrome runs drew, patched, pulsed, reopened and saved six-node and e
 | Six-node retrieval pipeline | 4,794 | 3,129 | 34.7% |
 | Eighteen-node order processing | 5,876 | 3,923 | 33.2% |
 
-[See the code comparison](https://github.com/Wirtzer/excaliflow-compact/compare/upstream-baseline...main) · [Read and reproduce the A/B benchmark](mcp-app/CONTEXT-BENCHMARK.md) · [Upstream GitHub fork](https://github.com/Wirtzer/awesome-llm-apps/tree/main/advanced_llm_apps/excaliflow)
+[See the code comparison](https://github.com/Wirtzer/efficient-excaliflow/compare/upstream-baseline...main) · [Read and reproduce the A/B benchmark](mcp-app/CONTEXT-BENCHMARK.md) · [Upstream GitHub fork](https://github.com/Wirtzer/awesome-llm-apps/tree/main/advanced_llm_apps/excaliflow)
 
 ## Mermaid input A/B
 
@@ -104,8 +104,8 @@ If you see text results alone, check whether your chat host renders MCP Apps res
 ### Build the bundle from source
 
 ```sh
-git clone --depth 1 https://github.com/Wirtzer/excaliflow-compact.git
-cd excaliflow-compact/mcp-app
+git clone --depth 1 https://github.com/Wirtzer/efficient-excaliflow.git
+cd efficient-excaliflow/mcp-app
 npm ci
 npm run pack:runtime
 ```
@@ -115,6 +115,8 @@ The build writes `dist/node-runtime/` with the server, both canvas assets, and l
 > For the original Antigravity plugin installation from source, use `npm run install-antigravity`. It installs the app into `~/.gemini/config/plugins/excaliflow/`.
 
 ## Final runtime A/B
+
+In a separate local packaging A/B on an Apple Silicon Mac, median startup to tool discovery fell from 138.4 ms to 115.8 ms after bundling Node, about **16% less time**. The test ran 30 interleaved fresh processes per variant and compared the same full server and canvas before and after bundling.
 
 The selected bundled Node runtime and the Rust + QuickJS prototype ran the same diagram logic and returned byte-identical canvas assets. The comparison used 30 paired process runs and 10 paired Chrome workflows on one Apple Silicon Mac. Times and sampled memory below are medians.
 
@@ -138,8 +140,8 @@ Both passed the 12-case suite and equivalent draw, edit, save, clean restart, an
 No `npm install` required:
 
 ```sh
-git clone --depth 1 https://github.com/Wirtzer/excaliflow-compact.git
-cd excaliflow-compact
+git clone --depth 1 https://github.com/Wirtzer/efficient-excaliflow.git
+cd efficient-excaliflow
 npm start
 ```
 
