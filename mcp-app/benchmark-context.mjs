@@ -34,32 +34,64 @@ async function waitFor(callback, message) {
 }
 
 async function runWorkflow(browser, client, html, title, labels, {
-  reloadScene = false, verifyChatView = false, mermaidInput = false
+  reloadScene = false, verifyChatView = false, mermaidInput = false, verifyExpand = false
 } = {}) {
-  const viewport = verifyChatView ? { width: 960, height: 550 } : { width: 1360, height: 900 };
+  const inlineSize = { width: 960, height: 550 };
+  const viewport = verifyExpand ? { width: 1160, height: 740 } :
+    verifyChatView ? inlineSize : { width: 1360, height: 900 };
   const hostContext = verifyChatView
     ? { theme: 'light', displayMode: 'inline', containerDimensions: {
-      width: viewport.width, ...(labels.length < 10 ? { maxHeight: viewport.height } : {})
-    } }
+      width: inlineSize.width, ...(labels.length < 10 ? { maxHeight: inlineSize.height } : {})
+    }, ...(verifyExpand ? { availableDisplayModes: ['inline', 'fullscreen'] } : {}) }
     : { theme: 'light', displayMode: 'fullscreen', containerDimensions: viewport };
   const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(8000);
   const updates = [];
   const errors = [];
   let initialized = false;
+  let declaredModes;
+  const displayRequests = [];
+  const declinesFirstExpand = verifyExpand && labels.length > 10;
+  let popups = 0;
   let saves = 0;
   let loads = 0;
   page.on('pageerror', error => errors.push(error.message));
+  page.on('popup', () => popups++);
+  const notifyDisplayMode = (mode, { resize = true, availableDisplayModes = ['inline', 'fullscreen'] } = {}) => {
+    return page.evaluate(({ mode, size, availableDisplayModes, resize }) => {
+      const iframe = document.querySelector('iframe');
+      if (resize) {
+        iframe.style.width = size.width + 'px';
+        iframe.style.height = size.height + 'px';
+      }
+      iframe.contentWindow.postMessage({
+        jsonrpc: '2.0', method: 'ui/notifications/host-context-changed',
+        params: { displayMode: mode, containerDimensions: size, availableDisplayModes }
+      }, '*');
+    }, { mode, size: mode === 'inline' ? inlineSize : viewport, availableDisplayModes, resize });
+  };
   try {
     await page.exposeFunction('fromView', async ({ method, params }) => {
-      if (method === 'ui/initialize') return {
-        protocolVersion: params.protocolVersion,
-        hostInfo: { name: 'Excaliflow benchmark', version: '1' },
-        hostCapabilities: { serverTools: {}, updateModelContext: {} },
-        hostContext
-      };
+      if (method === 'ui/initialize') {
+        declaredModes = params.appCapabilities?.availableDisplayModes;
+        return {
+          protocolVersion: params.protocolVersion,
+          hostInfo: { name: 'Excaliflow benchmark', version: '1' },
+          hostCapabilities: { serverTools: {}, updateModelContext: {} },
+          hostContext
+        };
+      }
       if (method === 'ui/notifications/initialized') initialized = true;
       if (method === 'ui/update-model-context') updates.push(params);
+      if (method === 'ui/request-display-mode') {
+        assert(verifyExpand, 'Unexpected display-mode request from the canvas');
+        assert(['fullscreen', 'inline'].includes(params.mode), 'Unexpected display mode');
+        displayRequests.push(params.mode);
+        if (declinesFirstExpand && displayRequests.length === 1) return { mode: 'inline' };
+        await notifyDisplayMode(params.mode);
+        return { mode: params.mode };
+      }
+      assert.notEqual(method, 'ui/open-link', 'The Expand control must stay within the chat');
       if (method === 'tools/call') {
         assert(appTools.has(params.name), `Expected an app-only tool, got ${params.name}`);
         const result = await client.callTool(params);
@@ -77,7 +109,11 @@ async function runWorkflow(browser, client, html, title, labels, {
     const hostUrl = origin + '/benchmark';
     const viewUrl = origin + '/canvas';
     await page.route(viewUrl, route => route.fulfill({ contentType: 'text/html', body: html }));
-    await page.route(hostUrl, route => route.fulfill({ contentType: 'text/html', body: '<body style="margin:0"><iframe sandbox="allow-scripts" style="display:block;width:100vw;height:100vh;border:0"></iframe></body>' }));
+    const frameSize = verifyExpand ? 'width:960px;height:550px' : 'width:100vw;height:100vh';
+    await page.route(hostUrl, route => route.fulfill({
+      contentType: 'text/html',
+      body: `<body style="margin:0"><iframe sandbox="allow-scripts" style="display:block;${frameSize};border:0"></iframe></body>`
+    }));
     await page.goto(hostUrl);
     await page.evaluate(viewUrl => {
       const view = document.querySelector('iframe');
@@ -95,6 +131,10 @@ async function runWorkflow(browser, client, html, title, labels, {
       view.src = viewUrl;
     }, viewUrl);
     await waitFor(() => initialized, 'Canvas did not complete the MCP Apps handshake');
+    if (verifyExpand) {
+      assert(declaredModes?.includes('inline') && declaredModes.includes('fullscreen'),
+        'The app must advertise inline and fullscreen to the host');
+    }
     const frame = await (await page.locator('iframe').elementHandle()).contentFrame();
     const models = [];
     async function call(name, args) {
@@ -159,8 +199,31 @@ async function runWorkflow(browser, client, html, title, labels, {
       const done = frame.getByRole('button', { name: 'Done', exact: true });
       const editor = frame.locator('#inlineTextEditor');
       const canvas = frame.locator('#interactiveCanvas');
+      const expand = frame.getByRole('button', { name: 'Expand', exact: true });
+      const collapse = frame.getByRole('button', { name: 'Collapse', exact: true });
       await edit.waitFor({ timeout: 4000 });
       assert.equal(await toolbars.count(), 0, 'Chat card must open with drawing tools hidden');
+      if (verifyExpand) {
+        if (declinesFirstExpand) {
+          await expand.click();
+          await waitFor(() => displayRequests.length === 1, 'Expand did not ask the host for fullscreen');
+          await frame.waitForFunction(() =>
+            document.getElementById('mcpDisplayModeBtn').getAttribute('aria-disabled') === 'false');
+          await frame.getByText('Could not expand the diagram.', { exact: true }).waitFor();
+          assert(await frame.locator('body').evaluate(body => body.classList.contains('mcp-inline-compact')));
+        }
+        await expand.click();
+        await collapse.waitFor();
+        await frame.waitForFunction(width => document.getElementById('interactiveCanvas').clientWidth === width, viewport.width);
+        assert.equal(await toolbars.count(), 0, 'Fullscreen must preserve View mode');
+        assert(await edit.isVisible(), 'Fullscreen must keep Edit accessible');
+        assert(await frame.evaluate(() => window.state.flowEnabled &&
+          window.state.elements.some(el => el.id === 'n2' && el.text === 'Reviewed step')));
+        const ink = await canvas.evaluate(element => element.toDataURL());
+        await frame.waitForFunction(previous => document.getElementById('interactiveCanvas').toDataURL() !== previous, ink);
+        await collapse.click();
+        await expand.waitFor();
+      }
       const zoom = await frame.locator('#zoomResetBtn').innerText();
       await frame.getByRole('button', { name: 'Zoom In', exact: true }).click();
       assert.notEqual(await frame.locator('#zoomResetBtn').innerText(), zoom);
@@ -189,8 +252,18 @@ async function runWorkflow(browser, client, html, title, labels, {
       await page.keyboard.press('Space');
       await done.waitFor();
       assert.equal(await toolbars.count(), 1, 'Edit must reveal the drawing controls');
+      if (verifyExpand) {
+        await expand.click();
+        await collapse.waitFor();
+        assert(await done.isVisible(), 'Fullscreen must preserve Edit mode');
+      }
       await canvas.dblclick({ position: blank });
       await editor.fill('New node from chat', { timeout: 4000 });
+      if (verifyExpand) {
+        await collapse.click();
+        await expand.waitFor();
+        assert(await done.isVisible(), 'Returning inline must preserve Edit mode');
+      }
       await done.click();
       await edit.waitFor();
       assert.equal(await toolbars.count(), 0, 'Done must hide the drawing tools again');
@@ -208,8 +281,20 @@ async function runWorkflow(browser, client, html, title, labels, {
       assert.equal(openedAfterEdit.revision, saved.revision);
       await edit.waitFor();
       assert.equal(await toolbars.count(), 0, 'A saved diagram must reopen in view mode');
+      if (verifyExpand) {
+        await notifyDisplayMode('inline', { availableDisplayModes: ['inline'] });
+        await expand.waitFor({ state: 'hidden' });
+        assert.equal(popups, 0, 'Expanding must never open a browser tab');
+        assert.deepEqual(displayRequests, [
+          ...(declinesFirstExpand ? ['fullscreen'] : []),
+          'fullscreen', 'inline', 'fullscreen', 'inline'
+        ]);
+      }
       assert.deepEqual(errors, [], 'Canvas raised an uncaught error');
-      return { title, saves, revision: saved.revision, maxHeight: hostContext.containerDimensions.maxHeight };
+      return {
+        title, saves, revision: saved.revision, maxHeight: hostContext.containerDimensions.maxHeight,
+        ...(verifyExpand ? { displayRequests, declinedFirstExpand: declinesFirstExpand } : {})
+      };
     }
     const edit = frame.getByRole('button', { name: 'Edit', exact: true });
     if (await edit.isVisible()) await edit.click();
@@ -266,13 +351,15 @@ async function runSide(browser, directory, options) {
 }
 
 const [baseline, candidate = fileURLToPath(new URL('.', import.meta.url)), runs = '1'] = process.argv.slice(2);
-assert(baseline, 'Usage: node benchmark-context.mjs BASELINE_MCP_DIR [CANDIDATE_MCP_DIR] [RUNS], or --verify-chat-view/--verify-mermaid [MCP_DIR]');
+const browserChecks = ['--verify-chat-view', '--verify-mermaid', '--verify-expand'];
+assert(baseline, 'Usage: node benchmark-context.mjs BASELINE_MCP_DIR [CANDIDATE_MCP_DIR] [RUNS], or --verify-chat-view/--verify-mermaid/--verify-expand [MCP_DIR]');
 assert(/^[1-9]\d*$/.test(runs), 'RUNS must be a positive integer');
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  if (baseline === '--verify-chat-view' || baseline === '--verify-mermaid') {
+  if (browserChecks.includes(baseline)) {
     const { workflows } = await runSide(browser, resolve(candidate), {
-      verifyChatView: true, mermaidInput: baseline === '--verify-mermaid'
+      verifyChatView: true, mermaidInput: baseline !== '--verify-chat-view',
+      verifyExpand: baseline === '--verify-expand'
     });
     console.log(JSON.stringify({ chatViewChecks: workflows }));
   } else {

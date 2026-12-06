@@ -10,7 +10,11 @@ import {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (window.parent === window) return; // Standalone browser mode — stay completely inert
 
-  const app = new App({ name: 'ExcaliFlow', version: '1.2.0' }, {}, { autoResize: false });
+  const app = new App(
+    { name: 'ExcaliFlow', version: '1.2.0' },
+    { availableDisplayModes: ['inline', 'fullscreen'] },
+    { autoResize: false }
+  );
   const VALID_STREAM_TYPES = new Set(['rectangle', 'ellipse', 'diamond', 'sticky', 'text']);
 
   let currentDiagramId = null;
@@ -26,6 +30,8 @@ import {
   let lastSyncedModelSummary = '';
   let isConnected = false;
   let connectPromise = null;
+  let hostDisplayMode = null;
+  let pendingDisplayMode = null;
   let isInlineMode = window.innerHeight > 0 && window.innerHeight <= 260;
   let lastStreamedSignature = '';
   let lastStreamedAt = 0;
@@ -108,8 +114,8 @@ import {
   }
 
   function detectInlineSurface(ctx) {
-    if (ctx?.displayMode === 'fullscreen') return false;
-    if (ctx?.displayMode === 'inline') return true;
+    if (hostDisplayMode === 'fullscreen') return false;
+    if (hostDisplayMode === 'inline') return true;
     // Antigravity can signal an inline card with maxHeight alone.
     if (isConnected) {
       return typeof ctx?.containerDimensions?.maxHeight === 'number';
@@ -168,14 +174,49 @@ import {
     });
   }
 
+  function getDisplayModeTarget() {
+    const target = hostDisplayMode === 'inline' ? 'fullscreen' : hostDisplayMode === 'fullscreen' ? 'inline' : null;
+    return isConnected && app.getHostContext()?.availableDisplayModes?.includes(target) ? target : null;
+  }
+
+  function updateDisplayModeButton() {
+    const button = document.getElementById('mcpDisplayModeBtn');
+    const target = getDisplayModeTarget();
+    button.hidden = !target;
+    button.textContent = target === 'inline' ? 'Collapse' : 'Expand';
+    button.setAttribute('aria-disabled', String(Boolean(pendingDisplayMode)));
+  }
+
+  async function toggleDisplayMode() {
+    const target = getDisplayModeTarget();
+    if (!target || pendingDisplayMode) return;
+    const transition = { hostChangedMode: false };
+    pendingDisplayMode = transition;
+    updateDisplayModeButton();
+    try {
+      const { mode } = await app.requestDisplayMode({ mode: target }, { timeout: 5000 });
+      if (!transition.hostChangedMode && mode !== hostDisplayMode) {
+        hostDisplayMode = mode;
+        applySurfaceMode(app.getHostContext());
+      }
+    } catch {
+    } finally {
+      pendingDisplayMode = null;
+      updateDisplayModeButton();
+      if (hostDisplayMode !== target) {
+        window.showToast?.(target === 'inline' ? 'Could not collapse the diagram.' : 'Could not expand the diagram.');
+      }
+    }
+  }
+
   function applyHostTheme(ctx) {
     if (!ctx) return;
     if (ctx.theme) applyDocumentTheme(ctx.theme);
     if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
     if (ctx.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
-    if (!userPickedSurface && ctx.theme && typeof window.setCanvasBackground === 'function') {
-      window.setCanvasBackground(ctx.theme === 'dark' ? '#000000' : '#faf8f4');
-      window.cancelPendingWorkspaceSave?.();
+    if (!userPickedSurface && ctx.theme) {
+      const background = ctx.theme === 'dark' ? '#000000' : '#faf8f4';
+      if (window.state?.canvasBg !== background) window.setCanvasBackground?.(background);
     }
   }
 
@@ -329,7 +370,13 @@ import {
     editModeBtn.setAttribute('aria-controls', 'mcpInlineToolDock topHeaderBar');
     editModeBtn.setAttribute('aria-expanded', 'false');
     editModeBtn.textContent = 'Edit';
-    document.getElementById('zoomPill').appendChild(editModeBtn);
+    const displayModeBtn = document.createElement('button');
+    displayModeBtn.id = 'mcpDisplayModeBtn';
+    displayModeBtn.type = 'button';
+    displayModeBtn.className = 'ui-btn';
+    displayModeBtn.hidden = true;
+    displayModeBtn.addEventListener('click', toggleDisplayMode);
+    document.getElementById('zoomPill').append(editModeBtn, displayModeBtn);
 
     const status = document.createElement('div');
     status.id = 'mcpStatusPill';
@@ -892,9 +939,13 @@ import {
   };
 
   app.onhostcontextchanged = (deltaCtx) => {
-    const fullCtx = app.getHostContext?.() || deltaCtx;
-    applyHostTheme(fullCtx);
-    applySurfaceMode(fullCtx);
+    if (deltaCtx.displayMode && deltaCtx.displayMode !== hostDisplayMode) {
+      hostDisplayMode = deltaCtx.displayMode;
+      if (pendingDisplayMode) pendingDisplayMode.hostChangedMode = true;
+    }
+    applyHostTheme(deltaCtx);
+    if (deltaCtx.displayMode || deltaCtx.containerDimensions) applySurfaceMode(app.getHostContext());
+    updateDisplayModeButton();
     updateCapabilityButtons();
   };
 
@@ -939,8 +990,10 @@ import {
       await connectPromise;
       isConnected = true;
       const ctx = app.getHostContext?.();
+      hostDisplayMode = ctx?.displayMode ?? null;
       applyHostTheme(ctx);
       applySurfaceMode(ctx);
+      updateDisplayModeButton();
       updateCapabilityButtons();
       refreshSavedDiagramsDropdown().catch(() => {});
       // If a host mounts ui://excaliflow/app.html directly without sending ontoolinput/ontoolresult,

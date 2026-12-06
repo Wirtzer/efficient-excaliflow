@@ -168,6 +168,7 @@ Once connected, your AI agent gets four diagramming tools. A host with MCP Apps 
 
 ### Always Editable, Auto-Synced
 - **View and edit in chat:** The card opens with drawing tools hidden. Pan or zoom to inspect the diagram. Choose **Edit** to drag shapes, rename labels, or sketch new nodes. Choose **Done** to return to the clean view.
+- **Expand in chat:** On hosts that support fullscreen, choose **Expand** beside the zoom controls. **Collapse** returns the same canvas to the inline card.
 - **Automatic chat sync:** Canvas edits auto-save. On hosts supporting MCP Apps context updates, the latest diagram summary is available to your next chat turn.
 - **1-click full studio:** When your host offers **Open in ExcaliFlow**, use it to open the same diagram in the browser studio. Both views save to the same server store.
 
@@ -285,6 +286,7 @@ EXCALIFLOW_VERIFY_SERVER_ENTRY=/path/to/node-runtime/mcp-app/server.mjs npm run 
 # With Chrome and Playwright installed, verify the packaged chat canvas in both inline layouts
 node benchmark-context.mjs --verify-chat-view /path/to/node-runtime/mcp-app
 node benchmark-context.mjs --verify-mermaid /path/to/node-runtime/mcp-app
+node benchmark-context.mjs --verify-expand /path/to/node-runtime/mcp-app
 ```
 
 Code is licensed under [Apache-2.0](LICENSE). The bundled Excalifont is distributed under the [SIL Open Font License 1.1](mcp-app/assets/Excalifont-OFL.txt). Original ExcaliFlow code and assets are credited to the [upstream project](https://github.com/Shubhamsaboo/awesome-llm-apps/tree/b3b6915e897d44f2721144ba325d317938eb8cc0/advanced_llm_apps/excaliflow).

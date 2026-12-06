@@ -36,6 +36,7 @@ const MCP_EXTRA_CSS = `
       align-items: center;
       gap: 6px;
       padding: 4px 7px;
+      max-width: calc(100% - 284px);
     }
     .mcp-brand-dot {
       width: 22px;
@@ -65,6 +66,13 @@ const MCP_EXTRA_CSS = `
       top: 76px;
       right: 12px;
       bottom: auto;
+    }
+    #mcpDisplayModeBtn[hidden] {
+      display: none;
+    }
+    #mcpDisplayModeBtn[aria-disabled="true"] {
+      opacity: 0.55;
+      cursor: wait;
     }
     .mcp-sync-badge {
       display: inline-flex;
@@ -120,7 +128,7 @@ const MCP_EXTRA_CSS = `
       font-weight: 600;
       color: var(--text-primary);
       padding: 0 4px;
-      max-width: min(360px, calc(100vw - 260px));
+      max-width: 360px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -260,6 +268,12 @@ const MCP_EXTRA_CSS = `
     }
     body.mcp-inline-compact #studioToast {
       top: 56px;
+    }
+    @media (max-width: 480px) {
+      body.mcp-inline-compact #mcpInlineHeader {
+        top: 56px;
+        max-width: calc(100% - 24px);
+      }
     }
 `;
 

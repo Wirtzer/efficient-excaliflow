@@ -1342,6 +1342,9 @@ const ZoneInputSchema = z.object({
 }).passthrough();
 
 const RESOURCE_UI_META = {
+  'openai/ui': {
+    availableDisplayModes: ['inline', 'fullscreen']
+  },
   ui: {
     prefersBorder: false,
     csp: {

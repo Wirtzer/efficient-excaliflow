@@ -188,6 +188,8 @@ async function run() {
   const readRes = await client.readResource({ uri: 'ui://excaliflow/app.html' });
   const html = readRes.contents?.[0]?.text || '';
   assert(html.includes('Excaliflow') && html.includes('mcpActionBar') && html.length < 10 * 1024 * 1024, 'Bundled MCP App HTML must be non-empty, include bridge UI, and stay well under 10 MiB');
+  assert.deepStrictEqual(readRes.contents[0]._meta?.['openai/ui']?.availableDisplayModes,
+    ['inline', 'fullscreen'], 'The resource must declare its inline and fullscreen modes to ChatGPT');
   console.log(`[PASS] 2. ui://excaliflow/app.html verified (${(Buffer.byteLength(html) / 1024).toFixed(1)} KiB)`);
 
   // 3. Verify open_excaliflow works with empty {} args (required for + menu & sidebar entrypoints)
