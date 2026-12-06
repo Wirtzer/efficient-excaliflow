@@ -204,6 +204,16 @@ The Mermaid input supports left-to-right and top-to-bottom flowcharts with plain
 - **Multi-canvas tabs:** Work across multiple tabs in the standalone studio and fork diagrams side-by-side.
 - **Warm white & dark black canvas + rich export:** Switch between warm white and dark black canvases; export **2x PNG**, **Animated SVG**, **60fps WebM video**, or `.excaliflow` / `.excalidraw` JSON.
 
+### Check a workflow before sharing
+
+In the studio, choose **More actions → Check Layout**. The check uses the geometry of arrows bound at both ends. It reports the first pair of overlapping connected cards, arrow passing through another connected card, or crossing between sampled arrow centerlines. Move the named cards or reroute the named arrows, then check again. Animated SVG and WebM run the same check before export.
+
+The card check covers rectangles and sticky notes attached to the workflow. Arrow junctions at shared endpoints, shared segments, and freehand decorations are allowed. Preview the export to catch near misses, arrowhead and stroke clearance, and crossings between curve samples.
+
+- Lay out the main flow left to right or top to bottom. Align adjacent cards so connectors can enter them straight, with room for both the shaft and arrowhead. Check that readers can follow every branch and where it rejoins. [NASA functional flow block diagrams](https://ntrs.nasa.gov/api/citations/20170007239/downloads/20170007239.pdf#page=167)
+- Give each card a short, meaningful label and label arrows whose purpose is unclear. Use the same palette color for related stages and keep the labels understandable in grayscale. Check legibility at the size readers will see. [Microsoft architecture diagram practices](https://learn.microsoft.com/azure/well-architected/architect-role/design-diagrams)
+- Use motion only while it helps explain the flow. Make longer motion opt-in or give readers a pause control. Provide a text description that conveys the same information without playback. [Primer motion and animation guidance](https://primer.style/accessibility/design-guidance/motion-and-animation/)
+
 ---
 
 ## Keyboard Shortcuts (Standalone & Full Studio)
@@ -240,7 +250,7 @@ The Mermaid input supports left-to-right and top-to-bottom flowcharts with plain
 excaliflow/
 ├── index.html                        Single-file ExcaliFlow engine (shared by standalone + MCP App)
 ├── server.js                         Zero-dependency local server + optional Gemini /api/suggest-next
-├── verify.js                         Standalone automated verification suite (12/12 checks)
+├── verify.js                         Standalone automated verification suite
 ├── package.json                      Standalone scripts (`npm start`, `npm test`)
 ├── README.md
 └── mcp-app/
