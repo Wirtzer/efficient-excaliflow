@@ -4,9 +4,9 @@ ExcaliFlow draws editable system diagrams with live animated flow directly in a 
 
 Mermaid used **33% fewer tool-argument tokens** in our four-diagram offline A/B (886 → 595).
 
-![A website launch request becomes an animated ExcaliFlow diagram, then opens in an expanded view](assets/excaliflow-chat-style.gif)
+![A website launch request becomes an animated ExcaliFlow diagram, then expands using the button beside Edit](assets/excaliflow-native-expand.gif)
 
-*Staged chat preview with the live ExcaliFlow canvas. The preview supplies the Expand button.*
+*Staged chat preview with the live ExcaliFlow canvas. The card’s Expand button requests fullscreen from the chat host.*
 
 [Run the chat demo](#run-the-demo-in-chat) · [See the A/B results](#mermaid-input-ab)
 
@@ -96,7 +96,8 @@ Use a desktop chat client that supports both [MCP Apps](https://github.com/model
      edit --> save
    ```
 
-4. Watch the pulse start at **Mermaid source**. Click **Edit** beside the zoom controls, double-click **Saved diagram**, and change the label to **Saved revision**. Click **Done**, then ask ExcaliFlow to reopen the diagram to check that the label was saved.
+4. Watch the pulse start at **Mermaid source**. If your chat host supports fullscreen, click **Expand** beside the zoom controls to open the same canvas inside the chat. Click **Collapse** to return to the message.
+5. Click **Edit**, double-click **Saved diagram**, and change the label to **Saved revision**. Click **Done**, then ask ExcaliFlow to reopen the diagram to check that the label was saved.
 
 If you see text results alone, check whether your chat host renders MCP Apps resources for local servers. You can check the server connection in Codex with `/mcp`. The browser studio is a separate editor for the same diagram when opened from the live MCP server.
 
